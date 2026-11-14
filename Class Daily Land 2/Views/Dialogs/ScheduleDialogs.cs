@@ -50,8 +50,30 @@ public sealed class HolidaysDialog : DialogPanel
             {
                 var items = Ctx.Schedule.File.Holidays;
                 if (index >= items.Count) return;
-                items[index].Start = start.Text.Trim();
-                items[index].End = end.Text.Trim();
+
+                var s = start.Text.Trim();
+                var e = end.Text.Trim();
+
+                // ★ 编辑已有假期同样要过日期校验（「新增」一直有，这里是漏掉的另一半）：
+                //   写错格式不会当场报错，但假期判定是按字符串比区间，错的那两天直接不生效。
+                if (!TempAdjust.TryParseDate(s, out var sd) || !TempAdjust.TryParseDate(e, out var ed))
+                {
+                    Tell(this, "日期格式无效，应为 yyyy-MM-dd。", "假期与调休");
+                    start.Text = items[index].Start;
+                    end.Text = items[index].End;
+                    return;
+                }
+
+                if (ed < sd)
+                {
+                    Tell(this, "结束日期不能早于开始日期。", "假期与调休");
+                    start.Text = items[index].Start;
+                    end.Text = items[index].End;
+                    return;
+                }
+
+                items[index].Start = s;
+                items[index].End = e;
                 items[index].Name = name.Text.Trim();
                 Ctx.Schedule.Save();
             }
@@ -127,18 +149,32 @@ public sealed class WeekendDialog : DialogPanel
     readonly StackPanel _periodRows = new();
     readonly TextBox _courses;
 
+    // ★ 全程只改这份副本：「＋加一节 / 删除」不再当场写 schedule.json，
+    //   点「保存」才 SetWeekend，点「取消」关窗时磁盘一点没动
+    //   （原来按钮一点击就落盘，取消按钮根本收不回来）。
+    readonly WeekendConfig _draft;
+
     public WeekendDialog(ViewModels.SettingsViewModel vm) : base(vm, "周末作息",
         "上午沿用平日课表中开始时间早于分界点的节次；下午使用下面单独配置的节次。", 640)
     {
         var weekend = Ctx.Schedule.File.Weekend;
 
-        _split = TimeInput(weekend.MorningSplit);
+        // 深拷贝：直接持有 File.Weekend 的话，改副本就等于改磁盘上的那份
+        _draft = new WeekendConfig
+        {
+            MorningSplit = weekend.MorningSplit,
+            AfternoonPeriods = weekend.AfternoonPeriods
+                .Select(p => new Period(p.Name, p.Start, p.End)).ToList(),
+            Courses = weekend.Courses.ToList(),
+        };
+
+        _split = TimeInput(_draft.MorningSplit);
         Add(Row(Label("上午分界点："), _split));
 
         Add(Card("下午节次", "留空表示周末只有上午有课", _periodRows));
         Add(Gap(2));
 
-        _courses = Area(string.Join("\n", weekend.Courses), 140);
+        _courses = Area(string.Join("\n", _draft.Courses), 140);
         Add(Card("周末课程", "一行一节，与上面的节次顺序对应", _courses));
 
         AddButton("取消", Close);
@@ -152,7 +188,7 @@ public sealed class WeekendDialog : DialogPanel
     void Rebuild()
     {
         _periodRows.Children.Clear();
-        var periods = Ctx.Schedule.File.Weekend.AfternoonPeriods;
+        var periods = _draft.AfternoonPeriods;
         if (periods.Count == 0) _periodRows.Children.Add(Empty("下午还没有自定义节次。"));
 
         for (var i = 0; i < periods.Count; i++)
@@ -165,19 +201,16 @@ public sealed class WeekendDialog : DialogPanel
                 TimeInput(p.End),
                 SmallButton("删除", () =>
                 {
-                    var w = Ctx.Schedule.File.Weekend;
-                    if (index < w.AfternoonPeriods.Count) w.AfternoonPeriods.RemoveAt(index);
-                    if (index < w.Courses.Count) w.Courses.RemoveAt(index);
-                    Ctx.Schedule.SetWeekend(w);
+                    // 只动副本：写回发生在点「保存」时
+                    if (index < _draft.AfternoonPeriods.Count) _draft.AfternoonPeriods.RemoveAt(index);
+                    if (index < _draft.Courses.Count) _draft.Courses.RemoveAt(index);
                     Rebuild();
                 })));
         }
 
         var add = SmallButton("＋ 加一节", () =>
         {
-            var w = Ctx.Schedule.File.Weekend;
-            w.AfternoonPeriods.Add(new Period($"午{w.AfternoonPeriods.Count + 1}", "13:30", "14:15"));
-            Ctx.Schedule.SetWeekend(w);
+            _draft.AfternoonPeriods.Add(new Period($"午{_draft.AfternoonPeriods.Count + 1}", "13:30", "14:15"));
             Rebuild();
         });
         _periodRows.Children.Add(add);
@@ -185,8 +218,6 @@ public sealed class WeekendDialog : DialogPanel
 
     void Save()
     {
-        var w = Ctx.Schedule.File.Weekend;
-
         var split = _split.Text.Trim();
         if (split.Length == 4 && split[1] == ':') split = "0" + split;
         if (split.Length != 5 || split[2] != ':')
@@ -194,7 +225,7 @@ public sealed class WeekendDialog : DialogPanel
             Tell(this, "分界点要写成 HH:MM，已回落到 12:00。", "周末作息");
             split = "12:00";
         }
-        w.MorningSplit = split;
+        _draft.MorningSplit = split;
 
         // 行内容按当前节次顺序读回（删除过的行不再保留）
         var periods = new List<Period>();
@@ -204,16 +235,30 @@ public sealed class WeekendDialog : DialogPanel
         {
             var boxes = rows[i].Children.OfType<TextBox>().ToList();
             if (boxes.Count < 3) continue;      // 「加一节」按钮那一行
-            periods.Add(new Period(boxes[0].Text.Trim(), boxes[1].Text.Trim(), boxes[2].Text.Trim()));
+
+            var name = boxes[0].Text.Trim();
+            var s = boxes[1].Text.Trim();
+            var e = boxes[2].Text.Trim();
+            periods.Add(new Period(name, s, e));
+        }
+
+        // ★ 时间格式与重叠必须先过一遍：原来 new Period 直接收下，
+        //   非法时间会在引擎里被当成"解析失败"悄悄忽略，用户以为保存了其实没生效。
+        var error = TimeUtil.ValidatePeriods(
+            periods.Select(p => (p.Name, p.Start, p.End)).ToList(), "周末作息：");
+        if (error is not null)
+        {
+            Tell(this, error, "周末作息");
+            return;   // 不写盘、不关窗，改完再点保存
         }
 
         var lines = _courses.Text.Replace("\r\n", "\n").Split('\n');
         for (var i = 0; i < periods.Count; i++)
             courses.Add(i < lines.Length ? lines[i].Trim() : "");
 
-        w.AfternoonPeriods = periods;
-        w.Courses = courses;
-        Ctx.Schedule.SetWeekend(w);
+        _draft.AfternoonPeriods = periods;
+        _draft.Courses = courses;
+        Ctx.Schedule.SetWeekend(_draft);
         Close();
     }
 }

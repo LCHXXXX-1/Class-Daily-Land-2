@@ -710,7 +710,7 @@ public sealed class AppController
 
         // 报错窗的恢复操作：主进程模式交给控制器（完整收尾）；报信进程模式自己干
         Views.Dialogs.ErrorReportWindow.RestartHook = () => { Restart(); return true; };
-        Views.Dialogs.ErrorReportWindow.ReinstallHook = () => { _ = ReinstallLatestAsync(); return true; };
+        Views.Dialogs.ErrorReportWindow.ReinstallHook = () => { Watch(ReinstallLatestAsync(), "重新安装"); return true; };
 
         // 出错时除了弹窗，也在右下角冒一条 Windows 通知：窗口可能被挡住或在别的虚拟桌面
         Views.Dialogs.ErrorReportWindow.Reported += (kind, module) =>
@@ -1421,12 +1421,28 @@ public sealed class AppController
     public void OpenWeekendEditor() => OpenDialog(vm => new WeekendDialog(vm));
     public void OpenStatusTest() => OpenDialog(vm => new StatusTestDialog(vm));
     /// <summary>
+    /// 给 fire-and-forget 任务装上异常观察。
+    ///
+    /// 没人 await 的 Task 如果 fault，异常只会躺着变成"未观察任务异常"：
+    /// 日志里查不到、界面上没提示，事后只能靠猜。这里统一落进日志。
+    /// </summary>
+    void Watch(Task? task, string what)
+    {
+        if (task is null) return;
+        _ = task.ContinueWith(
+            t => Log?.Error($"{what}失败：{t.Exception?.GetBaseException().Message}"),
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
+    /// <summary>
     /// 关于页「检查更新」按钮。状态变化由 <see cref="UpdateService.StatusChanged"/> 播给 UI。
     /// </summary>
     public void CheckForUpdate()
     {
         if (Updates is null) return;
-        _ = Updates.CheckAsync(silent: false);
+        Watch(Updates.CheckAsync(silent: false), "检查更新");
     }
 
     /// <summary>更新器只允许拉起一次：连点两次会变成两个更新器抢着替换同一批文件。</summary>
@@ -1535,7 +1551,7 @@ public sealed class AppController
     {
         if (Interlocked.Exchange(ref _autoUpdateCheckStarted, 1) == 1) return;
 
-        _ = Task.Delay(3000).ContinueWith(_ =>
+        Watch(Task.Delay(3000).ContinueWith(_ =>
         {
             try
             {
@@ -1581,7 +1597,7 @@ public sealed class AppController
             {
                 Log?.Error("[自动更新] 启动延迟检查调度失败: " + ex.ToString());
             }
-        });
+        }), "启动自动检查更新");
     }
 
     void NotReady(string message)
@@ -1674,7 +1690,7 @@ public sealed class AppController
             return;
         }
 
-        _ = Task.Run(async () =>
+        Watch(Task.Run(async () =>
         {
             try
             {
@@ -1699,7 +1715,7 @@ public sealed class AppController
                     new Action(RestoreAfterUpdater));
             }
             catch { /* 退出过程中可能已经没有 Application 了 */ }
-        });
+        }), "等待更新器进程结束");
     }
 
     /// <summary>

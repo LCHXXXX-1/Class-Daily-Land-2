@@ -203,4 +203,42 @@ internal static class TimeUtil
         var sec = s % 60;
         return sec == 0 ? $"{h:D2}:{m:D2}" : $"{h:D2}:{m:D2}:{sec:D2}";
     }
+
+    /// <summary>
+    /// 节次合法性校验（课表编辑器与周末作息对话框共用）：名字非空、时间是能解析的
+    /// HH:mm、结束晚于开始、彼此不重叠。
+    ///
+    /// 通过返回 null；不通过返回给用户看的第一条问题 —— 调用方原样显示即可。
+    /// 这些错误以前是**静默放行**的：非法时间被兜底值替换、重叠节次照写进 schedule.json，
+    /// 用户看到的课表和引擎算出来的对不上。
+    /// </summary>
+    public static string? ValidatePeriods(IReadOnlyList<(string Name, string Start, string End)> rows, string label)
+    {
+        var parsed = new List<(int Row, string Name, int Start, int End)>();
+
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var (name, start, end) = rows[i];
+            if (string.IsNullOrWhiteSpace(name))
+                return $"{label}第 {i + 1} 节的名称不能为空。";
+            if (!TryParseSeconds(start, out var s) || !TryParseSeconds(end, out var e))
+                return $"{label}第 {i + 1} 节的时间「{start} - {end}」不是有效的 HH:mm。";
+            if (e <= s)
+                return $"{label}第 {i + 1} 节「{name.Trim()}」的结束时间要晚于开始时间（{start} - {end}）。";
+            parsed.Add((i, name.Trim(), s, e));
+        }
+
+        // 按开始时间排序后只比相邻两条，就能覆盖所有两两重叠
+        var ordered = parsed.OrderBy(p => p.Start).ThenBy(p => p.Row).ToList();
+        for (var i = 1; i < ordered.Count; i++)
+        {
+            var prev = ordered[i - 1];
+            var cur = ordered[i];
+            if (cur.Start < prev.End)
+                return $"{label}「{prev.Name}」({FormatSeconds(prev.Start)}-{FormatSeconds(prev.End)}) 与 " +
+                       $"「{cur.Name}」({FormatSeconds(cur.Start)}-{FormatSeconds(cur.End)}) 的时间重叠。";
+        }
+
+        return null;
+    }
 }

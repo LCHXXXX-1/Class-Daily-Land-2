@@ -280,12 +280,12 @@ public partial class TimetableEditorPage : UserControl
         var on = WeekendToggle.IsChecked == true;
         WeekendHost.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
 
-        try { Vm?.Ctx.Settings.Set("weekend_custom_schedule", on); }
-        catch { /* 设置写失败不影响本次编辑 */ }
-
+        // ★ 这里不写设置：设置跟着「保存」走（PersistEditor 才 Set），
+        //   点「取消」Reload 就能回到原样。原来一点开关就落盘，
+        //   取消按钮收不回这个开关 —— 界面回到旧状态，设置却已经是新的了。
         StatusText.Text = on
             ? "已展开周末课表（周六、周日共用）· 记得点「保存」。"
-            : "已收起周末课表 · 此时保存不会改动周末设置。";
+            : "已收起周末课表 · 记得点「保存」才会生效。";
     }
 
     // ————————————————————— 节次操作 —————————————————————
@@ -449,12 +449,28 @@ public partial class TimetableEditorPage : UserControl
         CommitEdits();
         CommitWeekendEdits();
 
-        var table = new Timetable();
+        var weekendOn = WeekendToggle.IsChecked == true;
 
-        foreach (var row in _rows)
+        // ★ 先校验再动 File：任何一条不过就整体不保存，绝不留下"改了一半"的状态。
+        //   原来这里零校验 —— 结束早于开始、节次重叠、空名都照写进 schedule.json，
+        //   周末表的非法时间还会被兜底值静默换成 08:00 / 08:45，用户完全不知情。
+        var mainError = TimeUtil.ValidatePeriods(
+            _rows.Select(r => (r.Name, r.Start, r.End)).ToList(), "课表：");
+        if (mainError is not null)
         {
-            table.Periods.Add(new Period(row.Name.Trim(), row.Start, row.End));
-            table.SetRow(table.Periods.Count - 1, row.Courses);
+            StatusText.Text = mainError;
+            return false;
+        }
+
+        if (weekendOn)
+        {
+            var weekendError = TimeUtil.ValidatePeriods(
+                _weekendRows.Select(r => (r.Name, r.Start, r.End)).ToList(), "周末课表：");
+            if (weekendError is not null)
+            {
+                StatusText.Text = weekendError;
+                return false;
+            }
         }
 
         if (string.IsNullOrWhiteSpace(_activeName) || !schedule.File.Timetables.ContainsKey(_activeName))
@@ -463,10 +479,18 @@ public partial class TimetableEditorPage : UserControl
             return false;
         }
 
+        var table = new Timetable();
+
+        foreach (var row in _rows)
+        {
+            table.Periods.Add(new Period(row.Name.Trim(), row.Start, row.End));
+            table.SetRow(table.Periods.Count - 1, row.Courses);
+        }
+
         schedule.File.Timetables[_activeName] = table;
 
         // 周末只在开关打开时写回：关掉时保持原数据，避免误清空
-        if (WeekendToggle.IsChecked == true)
+        if (weekendOn)
         {
             var weekend = schedule.File.Weekend;
 
@@ -474,12 +498,20 @@ public partial class TimetableEditorPage : UserControl
             // morning_split = "00:00" 表示"不从平日课表继承任何节次"，
             // 引擎按 start < morning_split 取上午，取到空集后整天都由下面这张表决定。
             weekend.MorningSplit = "00:00";
+            // 上面已经校验过时间合法，这里只做规范化（不再拿 08:00/08:45 兜底吞掉错误）
             weekend.AfternoonPeriods = _weekendRows
-                .Select(r => new Period(r.Name.Trim(), NormalizeTime(r.Start, "08:00"), NormalizeTime(r.End, "08:45")))
+                .Select(r => new Period(r.Name.Trim(),
+                    NormalizeClock(r.Start) ?? r.Start.Trim(),
+                    NormalizeClock(r.End) ?? r.End.Trim()))
                 .ToList();
             weekend.Courses = _weekendRows.Select(r => r.Course.Trim()).ToList();
             schedule.SetWeekend(weekend);
         }
+
+        // ★ 周末开关只在保存时落盘（且要等上面全部校验通过）。
+        //   原来是勾选瞬间就写设置，点「取消」收不回来。
+        try { Vm?.Ctx.Settings.Set("weekend_custom_schedule", weekendOn); }
+        catch { /* 设置写失败不影响课表保存 */ }
 
         schedule.Save();
         return true;
@@ -672,21 +704,6 @@ public partial class TimetableEditorPage : UserControl
     }
 
     void UpdateCount() => CountText.Text = $"共 {_rows.Count} 节";
-
-    /// <summary>"8:30" / "08:30" → "08:30"；解析不出来就回落到兜底值。</summary>
-    static string NormalizeTime(string? text, string fallback)
-    {
-        var parts = (text ?? "").Trim().Split(':');
-        if (parts.Length == 2
-            && int.TryParse(parts[0], out var hour)
-            && int.TryParse(parts[1], out var minute)
-            && hour is >= 0 and <= 23
-            && minute is >= 0 and <= 59)
-        {
-            return $"{hour:D2}:{minute:D2}";
-        }
-        return fallback;
-    }
 
     /// <summary>"08:30" → ("08","30")；解析不出来时回落到 08:00，免得下拉框空着。</summary>
     static (string Hour, string Minute) SplitTime(string? text)
