@@ -8,20 +8,27 @@ using System.Windows.Controls;
 
 namespace ClassDailyLand2.App.Views;
 
-/// <summary>列表里的一行。<see cref="Index"/> 是 homework.json 里的全局下标，删除/修改都按它定位。</summary>
+/// <summary>
+/// 列表里的一行。<see cref="Index"/> 只是渲染时的序号，**定位一律用 <see cref="Item"/>**：
+/// 下标在另一个编辑器插删过之后会过期，按下标删/改会落到别人的数据上。
+/// </summary>
 public sealed class HomeworkRowView
 {
-    public HomeworkRowView(int number, int index, string text, string hint)
+    public HomeworkRowView(int number, int index, string text, string hint, HomeworkItem item)
     {
         NumberText = $"{number}.";
         Index = index;
         Text = text;
         Hint = hint;
+        Item = item;
     }
 
     public string NumberText { get; }
     public int Index { get; }
     public string Text { get; }
+
+    /// <summary>这条行对应的数据对象（与其它编辑器手里的是同一个实例）。</summary>
+    public HomeworkItem Item { get; }
 
     /// <summary>提交时间/排位的那行小字（"10:40 截止" / "补交 · 排最后" / 空）。</summary>
     public string Hint { get; }
@@ -39,8 +46,12 @@ public sealed class HomeworkGroupView
 /// <summary>
 /// 独立的「编辑作业」窗口（对位截图）：顶部录入、中间按「科目+日期」分组、底部取消/确认。
 ///
-/// ★ 操作是**即时生效**的（Add/Update/RemoveAt 会立刻落盘，主窗与托盘提示同步刷新），
-///   所以「取消」靠打开窗口时的快照整体回滚 —— 与设置中心里的 <c>HomeworkDialog</c> 同一套语义。
+/// ★ 操作是**即时生效**的（Add/Update/RemoveAt 会立刻落盘，主窗与托盘提示同步刷新）。
+///   「取消」撤销的是**本窗口做过**的那些改动（见 <see cref="_undo"/>）——
+///   以前是拿打开时的快照整表回滚，会把设置中心作业页这期间改的东西一起冲掉。
+///
+/// ★ 本窗口与设置中心的作业页可能同时开着：数据被别处改动时立刻重画列表
+///   （<see cref="OnHomeworkChanged"/>），所有定位都按对象引用走，下标只用于显示。
 ///
 /// ★ 提交时间（1.7.30）：下拉框直接列今天有课的节次，以**那节课的下课**为提交时间；
 ///   重名的课（下午三节都是数学）用「时间 + 名字」区分，不会选串。
@@ -51,10 +62,21 @@ public partial class HomeworkEditorWindow : Window
     readonly HomeworkManager _hw;
     readonly HomeworkHistoryManager? _history;
     readonly ScheduleManager? _schedule;
-    readonly List<HomeworkItem> _backup;
 
-    int _editingIndex = -1;
+    /// <summary>
+    /// 本窗口做过的逆操作（栈：最近的在最前），点「取消 / 直接关窗」时正序执行一遍。
+    /// 里面每个动作都先 <c>IndexOf(引用)</c> 再动手：找不到就跳过，
+    /// 这样数据被别处改过之后也不会误伤。
+    /// </summary>
+    readonly List<Action> _undo = new();
+
+    /// <summary>正在「修改」的那条。**按对象引用跟踪**：下标会被别处的插删弄乱。</summary>
+    HomeworkItem? _editingItem;
+
     bool _committed;
+
+    /// <summary>关窗收尾（撤销本窗口改动）进行中：这时候的 Changed 不用再刷 UI。</summary>
+    bool _closing;
 
     // 当前下拉框选中的提交时间状态
     string _dueKind = HomeworkDueKinds.None;
@@ -74,7 +96,6 @@ public partial class HomeworkEditorWindow : Window
         _hw = homework ?? throw new ArgumentNullException(nameof(homework));
         _history = history;
         _schedule = schedule;
-        _backup = _hw.Items.Select(Clone).ToList();
 
         HistoryButton.IsEnabled = _history is not null;
 
@@ -84,8 +105,18 @@ public partial class HomeworkEditorWindow : Window
         _courseSignature = CourseSignature();
         BuildDueOptions();
         Reload();
-        Loaded += (_, _) => { SubjectInput.Focus(); HookSchedule(); };
-        Closed += (_, _) => UnhookSchedule();
+
+        Loaded += (_, _) =>
+        {
+            SubjectInput.Focus();
+            HookSchedule();
+            HookHomework();
+        };
+        Closed += (_, _) =>
+        {
+            UnhookSchedule();
+            UnhookHomework();
+        };
 
         // 窗口开着的时候可能去改了课表/跨了天：回来时把课程列表重新对一遍（选中项按状态恢复，不会跳）
         Activated += (_, _) =>
@@ -157,6 +188,49 @@ public partial class HomeworkEditorWindow : Window
                string.Join(";", slots.Select(s => $"{s.Period.Name}@{s.Period.End}={s.Course}"));
     }
 
+    // ————————————————————— 数据被别处改动时刷新 —————————————————————
+
+    bool _homeworkHooked;
+
+    void HookHomework()
+    {
+        if (_homeworkHooked) return;
+        _homeworkHooked = true;
+        _hw.Changed += OnHomeworkChanged;
+    }
+
+    void UnhookHomework()
+    {
+        if (!_homeworkHooked) return;
+        _homeworkHooked = false;
+        _hw.Changed -= OnHomeworkChanged;
+    }
+
+    void OnHomeworkChanged(object? sender, EventArgs e)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(SyncAfterExternalChange);
+            return;
+        }
+        SyncAfterExternalChange();
+    }
+
+    /// <summary>
+    /// 作业数据变了（自己改的、设置中心作业页改的、历史恢复都走这里）：
+    /// 按对象引用重新对一遍编辑行，然后整表重画。
+    /// </summary>
+    void SyncAfterExternalChange()
+    {
+        if (_closing) return;
+
+        // 正在改的那条要是被别处删了/换掉了，退出编辑，别把内容写到别人身上
+        if (_editingItem is not null && _hw.Items.IndexOf(_editingItem) < 0)
+            CancelEdit(clearInputs: true);
+
+        Reload();
+    }
+
     // ————————————————————— 渲染 —————————————————————
 
     void Reload()
@@ -174,7 +248,7 @@ public partial class HomeworkEditorWindow : Window
                 groups.Add(new HomeworkGroupView(title));
 
             var content = string.IsNullOrWhiteSpace(item.Content) ? "（空）" : item.Content.Trim();
-            groups[^1].Rows.Add(new HomeworkRowView(i + 1, i, content, HomeworkDue.Hint(item, now)));
+            groups[^1].Rows.Add(new HomeworkRowView(i + 1, i, content, HomeworkDue.Hint(item, now), item));
         }
 
         GroupsHost.ItemsSource = groups;
@@ -201,6 +275,27 @@ public partial class HomeworkEditorWindow : Window
         DueLabel = item.DueLabel,
         DueFired = item.DueFired,
     };
+
+    /// <summary>
+    /// 把 <paramref name="from"/> 的内容盖到 <paramref name="to"/> 上，**引用不动**。
+    /// 修改走这条路而不是换新对象：另一个编辑器手里还是同一个实例，不会被这次写回顶掉。
+    /// </summary>
+    static void CopyInto(HomeworkItem to, HomeworkItem from)
+    {
+        to.Subject = from.Subject;
+        to.Date = from.Date;
+        to.Content = from.Content;
+        to.Due = from.Due;
+        to.DueEnd = from.DueEnd;
+        to.DueName = from.DueName;
+        to.DuePeriod = from.DuePeriod;
+        to.DueKind = from.DueKind;
+        to.DueLabel = from.DueLabel;
+        to.DueFired = from.DueFired;
+    }
+
+    /// <summary>记一条逆操作：最新的排最前，取消时从头走一遍就是倒着撤销。</summary>
+    void PushUndo(Action undo) => _undo.Insert(0, undo);
 
     // ————————————————————— 提交时间下拉框 —————————————————————
 
@@ -306,32 +401,42 @@ public partial class HomeworkEditorWindow : Window
 
         if (string.IsNullOrWhiteSpace(content)) return;
 
-        var previousDate = _editingIndex >= 0 && _editingIndex < _hw.Items.Count
-            ? (_hw.Items[_editingIndex].Date ?? "")
-            : "";
-        var previousFired = _editingIndex >= 0 && _editingIndex < _hw.Items.Count
-            ? (_hw.Items[_editingIndex].DueFired ?? "")
-            : "";
-        var previousDue = _editingIndex >= 0 && _editingIndex < _hw.Items.Count
-            ? (_hw.Items[_editingIndex].Due ?? "")
-            : "";
+        // 「修改」的目标按**对象引用**找（下标会被别处的插删弄乱）；找不到就当新增
+        var editing = _editingItem is not null && _hw.Items.IndexOf(_editingItem) >= 0 ? _editingItem : null;
+
+        var previousDate = editing?.Date ?? "";
+        var previousFired = editing?.DueFired ?? "";
+        var previousDue = editing?.Due ?? "";
 
         var item = BuildItem(subject, content, previousDate, previousDue, previousFired);
 
-        if (_editingIndex >= 0)
+        if (editing is not null)
         {
-            // 「修改」模式：写回原来那一行
-            _hw.Update(_editingIndex, item);
+            // 就地改字段、不换引用 —— 另一个编辑器手里还是同一个对象，不会被这次写回顶掉
+            var before = Clone(editing);
+            PushUndo(() =>
+            {
+                if (_hw.Items.IndexOf(editing) < 0) return;
+                CopyInto(editing, before);
+                _hw.Save();
+            });
+
+            CopyInto(editing, item);
+            _hw.Save();
             CancelEdit(clearInputs: true);
         }
         else
         {
             _hw.Add(item);
+            PushUndo(() =>
+            {
+                var at = _hw.Items.IndexOf(item);
+                if (at >= 0) _hw.RemoveAt(at);
+            });
+
             ContentInput.Text = "";
             ContentInput.Focus();
         }
-
-        Reload();
     }
 
     /// <summary>把当前输入拼成一条作业；提交时间变了就把「已触发」标记清掉。</summary>
@@ -372,11 +477,12 @@ public partial class HomeworkEditorWindow : Window
     void Edit_Click(object sender, RoutedEventArgs e)
     {
         if (TagOf<HomeworkRowView>(sender) is not { } row) return;
-        if (row.Index < 0 || row.Index >= _hw.Items.Count) return;
 
-        var item = _hw.Items[row.Index];
+        // 按对象引用定位；别处已经把它删了就只重画，不进编辑态
+        var item = row.Item;
+        if (_hw.Items.IndexOf(item) < 0) { Reload(); return; }
 
-        _editingIndex = row.Index;
+        _editingItem = item;
         SubjectInput.Text = item.Subject;
         ContentInput.Text = item.Content;
         LoadDue(item);
@@ -393,7 +499,7 @@ public partial class HomeworkEditorWindow : Window
 
     void CancelEdit(bool clearInputs)
     {
-        _editingIndex = -1;
+        _editingItem = null;
         AddButton.Content = "添加作业";
         CancelEditButton.Visibility = Visibility.Collapsed;
 
@@ -409,24 +515,48 @@ public partial class HomeworkEditorWindow : Window
     {
         if (TagOf<HomeworkRowView>(sender) is not { } row) return;
 
-        _hw.RemoveAt(row.Index);
+        var item = row.Item;
+        var index = _hw.Items.IndexOf(item);
 
-        // 删完下标会前移：正在改的那行跟着调整
-        if (_editingIndex == row.Index) CancelEdit(clearInputs: true);
-        else if (_editingIndex > row.Index) _editingIndex--;
+        // 别处已经删掉了：没有东西可删，也不用记账，重画一遍就好
+        if (index < 0) { Reload(); return; }
 
-        Reload();
+        PushUndo(() =>
+        {
+            if (_hw.Items.IndexOf(item) >= 0) return;
+            _hw.Insert(index, item);
+        });
+        _hw.RemoveAt(index);
+
+        // 正在改的就是这条 → Changed 里已经 CancelEdit 过了，这里不用再管
     }
 
     void ClearGroup_Click(object sender, RoutedEventArgs e)
     {
         if (TagOf<HomeworkGroupView>(sender) is not { } group) return;
 
-        var doomed = new HashSet<int>(group.Rows.Select(r => r.Index));
-        _hw.ReplaceAll(_hw.Items.Where((_, index) => !doomed.Contains(index)).Select(Clone).ToList());
+        // 按**对象引用**收集，不按下标：另一个编辑器插删过之后下标已经不准了
+        var doomed = group.Rows.Select(r => r.Item).ToList();
+        if (doomed.Count == 0) return;
+
+        // 整组删除走批量：中间不写盘不广播，收尾只写一次、只刷一次 UI
+        _hw.RunBatch(() =>
+        {
+            foreach (var item in doomed)
+            {
+                var index = _hw.Items.IndexOf(item);
+                if (index < 0) continue;   // 别处已经删了
+
+                PushUndo(() =>
+                {
+                    if (_hw.Items.IndexOf(item) >= 0) return;
+                    _hw.Insert(index, item);
+                });
+                _hw.RemoveAt(index);
+            }
+        });
 
         CancelEdit(clearInputs: true);
-        Reload();
     }
 
     // ————————————————————— 历史记录 —————————————————————
@@ -440,13 +570,13 @@ public partial class HomeworkEditorWindow : Window
     }
 
     /// <summary>
-    /// 从历史恢复后：把「取消」的基线换成恢复后的内容。
-    /// 否则用户恢复完直接关窗，OnClosing 会拿打开时的旧快照把恢复结果覆盖回去。
+    /// 从历史恢复后：把「取消」的账清掉。
+    /// 恢复是整表替换，本窗口之前的改动早就不在数据里了；留着这些逆操作
+    /// 只会在关窗时往恢复结果上乱插旧条目。
     /// </summary>
     void OnHistoryRestored()
     {
-        _backup.Clear();
-        _backup.AddRange(_hw.Items.Select(Clone));
+        _undo.Clear();
         CancelEdit(clearInputs: true);
         Reload();
     }
@@ -463,8 +593,25 @@ public partial class HomeworkEditorWindow : Window
 
     protected override void OnClosing(CancelEventArgs e)
     {
-        // 没点「确认」（点取消、按 X、Alt+F4 都算）：用打开时的快照整体回滚
-        if (!_committed) _hw.ReplaceAll(_backup);
+        // 没点「确认」（点取消、按 X、Alt+F4 都算）：只撤销**本窗口做过**的那些改动。
+        // 以前是拿打开时的快照整表回滚，会把设置中心作业页这期间改的东西一起冲掉。
+        if (!_committed && _undo.Count > 0)
+        {
+            _closing = true;
+            try
+            {
+                // 逐条撤销包在一次批量里：只写一次盘、只广播一次 Changed
+                _hw.RunBatch(() =>
+                {
+                    foreach (var undo in _undo) undo();
+                    _undo.Clear();
+                });
+            }
+            finally
+            {
+                _closing = false;
+            }
+        }
 
         base.OnClosing(e);
     }

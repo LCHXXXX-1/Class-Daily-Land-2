@@ -161,14 +161,18 @@ public sealed class HomeworkEditor : UserControl
         // 关设置窗 / 切页面时焦点元素不一定收到 LostFocus，这里补一枪，免得刚打的字丢了
         Unloaded += (_, _) =>
         {
-            UnhookSchedule();
+            // 先落盘再退订：这时候还订着 Changed，Commit 里的 MergeExternal 才看得到别处的改动
             Commit(rebuild: false);
+            UnhookSchedule();
+            UnhookHomework();
         };
 
         Loaded += (_, _) =>
         {
             HookSchedule();
+            HookHomework();
             RefreshDueCombos();   // 页面切回来时，课表可能已经改过了
+            SyncAfterExternalChange();   // 不在的这段时间里，作业可能被别处改过了
         };
 
         Rebuild();
@@ -208,6 +212,114 @@ public sealed class HomeworkEditor : UserControl
         foreach (var card in _cards)
             foreach (var row in card.Rows)
                 RefreshDueCombo(row);
+    }
+
+    // ————————————————————— 数据被别处改动时刷新 —————————————————————
+
+    bool _homeworkHooked;
+
+    /// <summary>自己写盘会广播 <see cref="HomeworkManager.Changed"/>：置位期间不响应，免得把自己整棵树重建一遍。</summary>
+    bool _selfCommit;
+
+    void HookHomework()
+    {
+        if (_homeworkHooked) return;
+        _homeworkHooked = true;
+        _hw.Changed += OnHomeworkChanged;
+    }
+
+    void UnhookHomework()
+    {
+        if (!_homeworkHooked) return;
+        _homeworkHooked = false;
+        _hw.Changed -= OnHomeworkChanged;
+    }
+
+    /// <summary>包住所有会广播 Changed 的写入：这是我们自己改的，界面上已经是最新的。</summary>
+    void SelfWrite(Action write)
+    {
+        var previous = _selfCommit;
+        _selfCommit = true;
+        try { write(); }
+        finally { _selfCommit = previous; }
+    }
+
+    void OnHomeworkChanged(object? sender, EventArgs e)
+    {
+        if (_selfCommit) return;
+
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(SyncAfterExternalChange);
+            return;
+        }
+        SyncAfterExternalChange();
+    }
+
+    /// <summary>
+    /// 作业被别处改了（托盘的「编辑作业」窗口、导入 JSON、恢复历史）：
+    /// 行还是同一批对象就只把文字搬过来（重建会把正在输入的光标打飞），
+    /// 对不上（别处增删/整表替换）就先把没落盘的改动写回去，再整棵重建。
+    /// </summary>
+    void SyncAfterExternalChange()
+    {
+        if (_selfCommit) return;
+
+        if (!UiMatchesData())
+        {
+            Commit(rebuild: false);
+            Rebuild();
+            return;
+        }
+
+        RefreshFromItems();
+        _savedSignature = Signature(_hw.Items);
+    }
+
+    /// <summary>界面上的行和数据里的条目是不是同一批对象（别处增删/整表替换之后就对不上了）。</summary>
+    bool UiMatchesData()
+    {
+        var data = new HashSet<HomeworkItem>(_hw.Items);
+        if (data.Count != _hw.Items.Count) return false;   // 数据里出现重复引用（不该有）
+
+        var seen = 0;
+        foreach (var card in _cards)
+            foreach (var row in card.Rows)
+            {
+                if (!data.Contains(row.Item)) return false;
+                seen++;
+            }
+
+        return seen == _hw.Items.Count;
+    }
+
+    /// <summary>结构没变时的轻量刷新：只把别处改过的内容/提交时间搬过来，不动焦点所在的输入框。</summary>
+    void RefreshFromItems()
+    {
+        foreach (var card in _cards)
+        {
+            var box = (card.Subject.Text ?? "").Trim();
+            var boxFocused = ReferenceEquals(Keyboard.FocusedElement, card.Subject);
+
+            if (!boxFocused)
+                foreach (var row in card.Rows)
+                {
+                    // 别处改了学科名 → 卡片归属变了，只能整棵重建
+                    if (string.Equals((row.Item.Subject ?? "").Trim(), box, StringComparison.Ordinal)) continue;
+                    Rebuild();
+                    return;
+                }
+
+            foreach (var row in card.Rows)
+            {
+                if (ReferenceEquals(Keyboard.FocusedElement, row.Content)) continue;
+                var text = row.Item.Content ?? "";
+                if (!string.Equals(row.Content.Text, text, StringComparison.Ordinal))
+                    row.Content.Text = text;
+            }
+        }
+
+        RefreshDueCombos();
     }
 
     // ————————————————————— 渲染 —————————————————————
@@ -576,26 +688,68 @@ public sealed class HomeworkEditor : UserControl
     /// <summary>把界面上的内容写回 homework.json（顺序 = 卡片顺序 → 行顺序）。内容没变就不写盘。</summary>
     void Commit(bool rebuild)
     {
+        var live = new HashSet<HomeworkItem>(_hw.Items);
+
         var ordered = new List<HomeworkItem>(_hw.Items.Count);
         foreach (var card in _cards)
         {
             var subject = (card.Subject.Text ?? "").Trim();
             foreach (var row in card.Rows)
             {
+                // 别处已经删掉的行：界面上还留着残影，写回去等于把它复活
+                if (!live.Contains(row.Item)) continue;
+
                 row.Item.Subject = subject;
                 row.Item.Content = (row.Content.Text ?? "").TrimEnd();
                 ordered.Add(row.Item);
             }
         }
 
+        // 数据整个被换掉了（别处导入 / 恢复历史）：界面上一条都不在了。
+        // 这时整表写回只会把别人的结果冲掉 —— 放弃写盘，交给随后的重建。
+        if (ordered.Count == 0 && _hw.Items.Count > 0) return;
+
+        // 别处刚加进来的条目按它在数据里的前驱插回界面顺序，免得这次整表写回把它顶掉
+        ordered = MergeExternal(ordered, _hw.Items);
+
         var signature = Signature(ordered);
         if (!string.Equals(signature, _savedSignature, StringComparison.Ordinal))
         {
-            _hw.ReplaceAll(ordered);
+            SelfWrite(() => _hw.ReplaceAll(ordered));
             _savedSignature = Signature(_hw.Items);
         }
 
         if (rebuild) Rebuild();
+    }
+
+    /// <summary>
+    /// 以界面顺序为骨架，把「界面不认识、但数据里有」的条目（另一个编辑器刚加的）插回去。
+    /// 没有这一步，本编辑器一次整表写回就会把别人刚写进来的作业覆盖掉。
+    /// </summary>
+    static List<HomeworkItem> MergeExternal(List<HomeworkItem> ordered, IReadOnlyList<HomeworkItem> current)
+    {
+        var known = new HashSet<HomeworkItem>(ordered);
+        var merged = new List<HomeworkItem>(ordered);
+
+        for (var i = 0; i < current.Count; i++)
+        {
+            var item = current[i];
+            if (!known.Add(item)) continue;   // 界面里本来就有
+
+            // 插到「它前面最近的一个界面认识的条目」后面，保住数据里的相对顺序
+            var at = 0;
+            for (var j = i - 1; j >= 0; j--)
+            {
+                var idx = merged.IndexOf(current[j]);
+                if (idx < 0) continue;
+                at = idx + 1;
+                break;
+            }
+
+            merged.Insert(at, item);
+        }
+
+        return merged;
     }
 
     /// <summary>学科名输入框离开/回车：改了才重建（换颜色、必要时并到同名卡片），没改就只落盘。</summary>
@@ -624,7 +778,7 @@ public sealed class HomeworkEditor : UserControl
     void AddCard()
     {
         Commit(rebuild: false);
-        _hw.Add(new HomeworkItem { Subject = "", Content = "", Date = "" });
+        SelfWrite(() => _hw.Add(new HomeworkItem { Subject = "", Content = "", Date = "" }));
         Rebuild();
 
         // 新卡片的学科框直接给焦点，省得用户再点一次
@@ -644,8 +798,11 @@ public sealed class HomeworkEditor : UserControl
         var last = _hw.Items.FindLastIndex(i => string.Equals((i.Subject ?? "").Trim(), subject, StringComparison.Ordinal));
         var item = new HomeworkItem { Subject = subject, Content = "", Date = "" };
 
-        if (last >= 0) _hw.Insert(last + 1, item);
-        else _hw.Add(item);
+        SelfWrite(() =>
+        {
+            if (last >= 0) _hw.Insert(last + 1, item);
+            else _hw.Add(item);
+        });
 
         Rebuild();
     }
@@ -653,8 +810,11 @@ public sealed class HomeworkEditor : UserControl
     void RemoveRow(RowState row)
     {
         Commit(rebuild: false);
-        var index = _hw.Items.IndexOf(row.Item);
-        if (index >= 0) _hw.RemoveAt(index);
+        SelfWrite(() =>
+        {
+            var index = _hw.Items.IndexOf(row.Item);
+            if (index >= 0) _hw.RemoveAt(index);
+        });
         Rebuild();
     }
 
@@ -671,9 +831,13 @@ public sealed class HomeworkEditor : UserControl
             {
                 Commit(rebuild: false);
 
+                // kept 是从数据里筛的：另一个编辑器刚加的、别的科目的条目都还在，不会被这次删除带走
                 var kept = new List<HomeworkItem>(_hw.Items);
                 kept.RemoveAll(i => string.Equals((i.Subject ?? "").Trim(), subject, StringComparison.Ordinal));
-                if (kept.Count != _hw.Items.Count) _hw.ReplaceAll(kept);
+                SelfWrite(() =>
+                {
+                    if (kept.Count != _hw.Items.Count) _hw.ReplaceAll(kept);
+                });
 
                 Rebuild();
             },
@@ -877,7 +1041,7 @@ public sealed class HomeworkEditor : UserControl
                 DialogLauncher.Toast(this, Controls.InfoBarSeverity.Warning, "导入作业", "文件里没有作业数据。");
                 return;
             }
-            _hw.ReplaceAll(items);
+            SelfWrite(() => _hw.ReplaceAll(items));
             Rebuild();
         }
         catch (Exception ex)

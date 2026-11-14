@@ -11,6 +11,12 @@ public sealed class HomeworkManager
 
     public event EventHandler? Changed;
 
+    /// <summary>
+    /// 批量操作进行中：增删改**不写盘也不广播**，等 <see cref="RunBatch"/> 收尾时统一来一次。
+    /// 否则清空一整个科目要写十几次盘、广播十几次 Changed，另一个开着的编辑器会被刷十几次 UI。
+    /// </summary>
+    bool _batching;
+
     public HomeworkManager(DataPaths paths) => _paths = paths;
 
     public void Load()
@@ -23,9 +29,30 @@ public sealed class HomeworkManager
 
     public void Save()
     {
+        if (_batching) return;   // 批量进行中：收尾时会补一次统一写盘
         Logger.Current?.Trace($"[作业] 保存 {Items.Count} 条作业并广播 Changed");
         AtomicJson.Write(_paths.Homework, Items);
         Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// 批量执行一组增删改：中间不写盘、不广播，结束时只写一次盘、只广播一次 Changed。
+    /// 嵌套调用时由最外层负责收尾。
+    /// </summary>
+    public void RunBatch(Action action)
+    {
+        if (action is null) return;
+        var wasBatching = _batching;
+        _batching = true;
+        try
+        {
+            action();
+        }
+        finally
+        {
+            _batching = wasBatching;
+            if (!wasBatching) Save();
+        }
     }
 
     public void Add(HomeworkItem item)
