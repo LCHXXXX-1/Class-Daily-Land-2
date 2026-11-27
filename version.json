@@ -1,16 +1,13 @@
 {
   "stable": {
-    "version": "1.8.8",
+    "version": "1.8.8.1",
     "release_date": "2026-11-27",
-    "download_url": "https://gitee.com/lchxxxx/class-daily-land-2/releases/download/Version/Class-daily-land-1.8.8.zip",
+    "download_url": "https://gitee.com/lchxxxx/class-daily-land-2/releases/download/Version/Class-Daily-Land-2-1.8.8.1.zip",
     "sha256": "c63a90863a79ea54320482da13d10f9ad26375abd6b251bb802ac768d5e18510",
     "changelog": [
-      "修复跨午夜课程在次日凌晨的上课状态与倒计时判定",
-      "多显示器下灵动岛、副岛与课表面板定位更准，修复任务栏在顶部时面板整体下移",
-      "更新器更稳：提权参数转义、失败残留清理、过期临时目录清扫、快速路径修复",
-      "天气与地震预警遇到网络异常不再卡住轮询，多源预警改为并行获取",
-      "插件市场与安装加固：索引响应上限、安装包解压校验、卸载路径防护与失败提示",
-      "修复若干窗口拖拽、自动滚动、重复刷新与高 DPI 缩放问题"
+      "优化相关性能",
+      "调整了作业相关事项",
+      "优化调整灵动岛"
     ],
     "is_mandatory": false
   },
