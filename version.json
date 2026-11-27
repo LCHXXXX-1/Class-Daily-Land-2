@@ -1,9 +1,9 @@
 {
   "stable": {
-    "version": "1.8.7",
-    "release_date": "2026-11-14",
-    "download_url": "https://gitee.com/lchxxxx/class-daily-land-2/releases/download/Version/Class-Daily-Land-2-1.8.7.zip",
-    "sha256": "0f017349bdd3d35bcc34d8a9b6caaffcdbd09ba94861b1f3d416b03b6ad4d4f3",
+    "version": "1.8.8",
+    "release_date": "2026-11-27",
+    "download_url": "https://gitee.com/lchxxxx/class-daily-land-2/releases/download/Version/Class-daily-land-1.8.8.zip",
+    "sha256": "c63a90863a79ea54320482da13d10f9ad26375abd6b251bb802ac768d5e18510",
     "changelog": [
       "修复跨午夜课程在次日凌晨的上课状态与倒计时判定",
       "多显示器下灵动岛、副岛与课表面板定位更准，修复任务栏在顶部时面板整体下移",
