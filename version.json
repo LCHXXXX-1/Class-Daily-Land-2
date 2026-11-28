@@ -10,7 +10,7 @@
       "优化调整灵动岛",
       "修复一个重大BUG"
     ],
-    "is_mandatory": true
+    "is_mandatory": false
   },
   "developer_tool": {
     "version": "1.0.2",
