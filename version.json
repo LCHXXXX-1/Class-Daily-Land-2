@@ -9,7 +9,7 @@
       "调整了作业相关事项",
       "优化调整灵动岛"
     ],
-    "is_mandatory": false
+    "is_mandatory": true
   },
   "developer_tool": {
     "version": "1.0.2",
