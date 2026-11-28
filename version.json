@@ -1,9 +1,9 @@
 {
   "stable": {
-    "version": "1.8.8.1",
-    "release_date": "2026-11-27",
-    "download_url": "https://gitee.com/lchxxxx/class-daily-land-2/releases/download/Version/Class-Daily-Land-2-1.8.8.1.zip",
-    "sha256": "4519616b00b49c6b6c29e007cc5a247b71aac6467a42be7d7bfcf85e4be7d536",
+    "version": "1.8.9",
+    "release_date": "2026-11-28",
+    "download_url": "https://gitee.com/lchxxxx/class-daily-land-2/releases/download/Version/Class-Daily-Land-2-1.8.9.zip",
+    "sha256": "15f325158e11bb6d42d07501b5c8fb7f63ff9b673a32987ed8d0c99be3a8aad8",
     "changelog": [
       "优化相关性能",
       "调整了作业相关事项",
