@@ -15,6 +15,7 @@
 
 # —— 放行的目录 ——
 !Class Daily Land 2/
+!ClassDailyLand2.Updater/
 !LiquidGlass/
 !ClassDailyLand2.Plugin.Abstractions/
 !Shared/
@@ -30,6 +31,14 @@
 !README.md
 !LICENSE.md
 !Class Daily Land 2.slnx
+
+# —— 更新器工程里被已跟踪文件依赖的守卫 ——
+# 本仓库按上面的白名单收源码，更新器/卸载器/安装器工程整体是"另行分发"的；
+# 但 ClassDailyLand2.Updater 与 ClassDailyLand2.DeveloperTool.Updater 的其余 .cs
+# 早就在库里，而 Program.cs / JobLoader.cs / Cleanup.cs 现在都调 JobGuard.*。
+# 不单独放行这两个文件的话，干净克隆出来的更新器直接编译不过。
+!ClassDailyLand2.Updater/JobGuard.cs
+!ClassDailyLand2.DeveloperTool.Updater/JobGuard.cs
 
 # —— 白名单目录内部照样挡掉的：构建产物与本机文件 ——
 bin/

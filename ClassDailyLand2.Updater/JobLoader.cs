@@ -44,6 +44,11 @@ internal static class JobLoader
                 return null;
             }
 
+            // ★ 提权侧把 job 当敌意输入对待（%Temp% 里的文件在 UAC 等待期可被同用户改写），
+            //   全部字段过 JobGuard，见该类注释。
+            if (!JobGuard.Validate(job, out error))
+                return null;
+
             return job;
         }
 
@@ -92,6 +97,11 @@ internal static class JobLoader
         };
 
         synthesized.Normalize();
+
+        // 手动救援路径同样过提权侧护栏（https + 强制 sha256 + 真实安装目录）
+        if (!JobGuard.Validate(synthesized, out error))
+            return null;
+
         return synthesized;
     }
 }

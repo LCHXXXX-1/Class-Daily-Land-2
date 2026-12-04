@@ -1,5 +1,4 @@
-﻿using ClassDailyLand2.Core;
-using ClassDailyLand2.Shared;
+﻿using ClassDailyLand2.Shared;
 using ClassDailyLand2.UpdateContract;
 using System.Diagnostics;
 using System.Windows;
@@ -54,6 +53,16 @@ internal static class Program
             // %Temp%\CDL_UpdateTemp 并从那里启动，更新器就地运行即可（少一次复制 + 一次进程启动）。
 
             var job = JobLoader.Load(cli, out var loadError);
+
+            // ★ 从 %Temp% 副本运行（快速路径）时先做身份自检：副本在等待 UAC 期间可被
+            //   同用户进程整体换掉，与安装目录 Update\ 原件逐文件比对哈希才敢以管理员身份干活。
+            if (job is not null && !JobGuard.VerifyRunningBinary(job, log, out var identityError))
+            {
+                log.Write("拒绝执行：" + identityError);
+                loadError = identityError;
+                job = null;
+            }
+
             if (job is not null)
             {
                 log.Attach(job.Paths.Log);
@@ -235,13 +244,16 @@ internal static class Program
         log.Write($"解压完成：{payload.Count} 个文件 → {staging}");
 
         // ⑦ 关键文件先验一遍：包里连主程序都没有，就别去碰程序目录。
-        var stagedExe = Path.Combine(staging, job.App.ExeName);
-        if (!File.Exists(stagedExe))
+        //    与「完成后启动」用同一套定位口径（见 MainProgramLocator）：换了名字的下一代
+        //    主 exe 也要认出来，否则 3.0 / 4.0 的包会被误判成"不完整"而整包中止。
+        var stagedExe = MainProgramLocator.Find(staging, job.App.ExeName, out var stagedReason);
+        if (stagedExe is null)
         {
             await Task.Run(() => TryDeleteDownloadedZip(downloaded, log), ct).ConfigureAwait(true);
-            log.Write("安装包不完整：缺少主程序 " + job.App.ExeName);
+            log.Write("安装包不完整：" + stagedReason);
             return Fail(job, log, ui, UpdateExitCode.ExtractFailed,
-                $"安装包不完整：里面没有 {job.App.ExeName}。已中止更新，现有程序没有任何改动。");
+                $"安装包不完整：里面没有主程序（应以「{MainProgramLocator.NamePrefix}」开头的 exe）。" +
+                "已中止更新，现有程序没有任何改动。");
         }
 
         // ⑧ 交给 Replacer：计划 → 备份 → 覆盖 → 关键文件校验 → 失败自动回滚。
@@ -337,6 +349,10 @@ internal static class Program
                 return;
             }
 
+            // ★ 先回写版本号再通知：不回写的话主程序下次检查仍按「没装过」处理，
+            //   于是每次都会提示同一个资源包，点了也白点（装了却不认）。
+            WriteResourcesVersion(job, resources.Version, log);
+
             NotifyResources(resources.NotifyEvent, log);
         }
         catch (OperationCanceledException)
@@ -346,6 +362,57 @@ internal static class Program
         catch (Exception ex)
         {
             log.Write("更新资源包时出错（忽略）：" + ex);
+        }
+    }
+
+    /// <summary>
+    /// 把已装好的资源包版本写回主程序的 <c>settings.json</c>（键 <c>resources_version</c>）。
+    ///
+    /// <para>数据根从 <see cref="JobPaths.AppLog"/> 的目录反推（就是主程序的 <c>_paths.Root</c>）：
+    /// 主程序可能因为程序目录不可写而把数据放在 <c>%LOCALAPPDATA%</c>，只有它能准确告诉我们。
+    /// 此时主程序已被关闭（替换阶段之前就杀了），不存在并发写。</para>
+    ///
+    /// <para>只改这一个键，其余键（含主程序保留的未知键）原样写回；任何失败只记日志 ——
+    /// 版本号没写回去最多下次再提示一次，不能反过来把一次成功的资源更新算成失败。</para>
+    /// </summary>
+    private static void WriteResourcesVersion(UpdateJob job, string version, JobLog log)
+    {
+        if (string.IsNullOrWhiteSpace(version))
+        {
+            log.Write("资源包版本回写跳过：任务里没有版本号");
+            return;
+        }
+
+        try
+        {
+            var dataRoot = Path.GetDirectoryName(job.Paths.AppLog ?? "");
+            if (string.IsNullOrWhiteSpace(dataRoot))
+            {
+                log.Write("资源包版本回写跳过：任务里没有 app.log 路径，无法定位数据目录");
+                return;
+            }
+
+            var settingsPath = Path.Combine(dataRoot, "settings.json");
+            if (!File.Exists(settingsPath))
+            {
+                log.Write("资源包版本回写跳过：没有 settings.json（" + settingsPath + "）");
+                return;
+            }
+
+            if (System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(settingsPath))
+                is not System.Text.Json.Nodes.JsonObject root)
+            {
+                log.Write("资源包版本回写跳过：settings.json 不是 JSON 对象");
+                return;
+            }
+
+            root["resources_version"] = version;
+            UpdateJson.Write(settingsPath, root);
+            log.Write($"已回写 resources_version = {version}");
+        }
+        catch (Exception ex)
+        {
+            log.Write("资源包版本回写失败（忽略）：" + ex.Message);
         }
     }
 
@@ -598,8 +665,14 @@ internal static class Program
 
     /// <summary>
     /// 用户点「完成」且勾选了自动运行时调用：启动更新后的主程序。
-    /// 路径只由 --target（job.App.InstallDir）与 <see cref="VersionInfo.ExeName"/> 拼接，
-    /// 绝不能用 AppContext.BaseDirectory —— 更新器运行在 %Temp% 的副本里。
+    ///
+    /// <para>路径只由 --target（job.App.InstallDir）决定，绝不能用 AppContext.BaseDirectory
+    /// —— 更新器运行在 %Temp% 的副本里。</para>
+    ///
+    /// <para>★ 文件名**不写死**：主程序叫 <c>Class Daily Land 2.exe</c>，下一代会是 …3 / …4，
+    /// 而更新器的文件名恒为 Updater.exe、不会跟着改。统一交给
+    /// <see cref="MainProgramLocator"/> 按「Class Daily Land」前缀在安装目录里找，
+    /// 这样以后主程序改名也不必再动更新器。</para>
     /// </summary>
     internal static bool LaunchApp(UpdateJob job, JobLog log, out string error)
     {
@@ -613,13 +686,16 @@ internal static class Program
             return false;
         }
 
-        var exe = Path.Combine(target, VersionInfo.ExeName);
-        if (!File.Exists(exe))
+        var exe = MainProgramLocator.Find(target, job.App.ExeName, out var reason);
+        if (exe is null)
         {
-            error = "主程序不存在：" + exe;
+            error = $"安装目录里找不到主程序（应以「{MainProgramLocator.NamePrefix}」开头的 exe）：{reason}";
             log.Write("启动主程序失败：" + error);
             return false;
         }
+
+        // 多份命中 / 走了前缀匹配时留一条痕迹，方便对"到底启动了哪一个"有据可查
+        if (reason.Length > 0) log.Write("[启动] " + reason);
 
         try
         {
