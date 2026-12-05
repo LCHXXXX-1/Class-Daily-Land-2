@@ -98,7 +98,8 @@
 		<_UpdaterOutDir>..\ClassDailyLand2.Updater\bin\$(Configuration)\net10.0-windows10.0.19041.0\win-x64</_UpdaterOutDir>
 		</PropertyGroup>
 
-		<Error Condition="!Exists('$(_UpdaterOutDir)\Updater.exe')" Text="更新器工程没有编译出 Updater.exe：$(_UpdaterOutDir) 不存在或为空。检查 ClassDailyLand2.Updater 的 ProjectReference 是否参与构建。" />
+		<!-- 公开仓库不含更新器工程：那种克隆没有 Update\ 属于预期，不算构建失败；只有工程在、产物却没出来才是问题 -->
+		<Error Condition="Exists('$(MSBuildThisFileDirectory)..\ClassDailyLand2.Updater\ClassDailyLand2.Updater.csproj') And !Exists('$(_UpdaterOutDir)\Updater.exe')" Text="更新器工程没有编译出 Updater.exe：$(_UpdaterOutDir) 不存在或为空。检查 ClassDailyLand2.Updater 的 ProjectReference 是否参与构建。" />
 
 		<!-- 上一版把单文件 Updater.exe 放在输出根目录：清掉，免得旧的坏更新器被优先找到 -->
 		<Delete Files="$(OutputPath)Updater.exe;$(OutputPath)Updater.dll;$(OutputPath)Updater.deps.json;$(OutputPath)Updater.runtimeconfig.json" />
@@ -144,11 +145,11 @@
 			<_UninstallerPublishDir>$(MSBuildThisFileDirectory)obj\UninstallerPublish\</_UninstallerPublishDir>
 		</PropertyGroup>
 
-		<MSBuild Projects="$(_UninstallerProj)" Targets="Publish" Properties="Configuration=$(Configuration);SelfContained=false;PublishSingleFile=true;PublishDir=$(_UninstallerPublishDir)" />
+		<MSBuild Projects="$(_UninstallerProj)" Targets="Publish" Properties="Configuration=$(Configuration);SelfContained=false;PublishSingleFile=true;PublishDir=$(_UninstallerPublishDir)" Condition="Exists('$(_UninstallerProj)')" />
 
-		<Error Condition="!Exists('$(_UninstallerPublishDir)ClassDailyLand2.Uninstaller.exe')" Text="卸载器单文件发布没有产出 exe：$(_UninstallerPublishDir)" />
+		<Error Condition="Exists('$(_UninstallerProj)') And !Exists('$(_UninstallerPublishDir)ClassDailyLand2.Uninstaller.exe')" Text="卸载器单文件发布没有产出 exe：$(_UninstallerPublishDir)" />
 
-		<Copy SourceFiles="$(_UninstallerPublishDir)ClassDailyLand2.Uninstaller.exe" DestinationFolder="$(OutputPath)" SkipUnchangedFiles="true" />
+		<Copy SourceFiles="$(_UninstallerPublishDir)ClassDailyLand2.Uninstaller.exe" DestinationFolder="$(OutputPath)" SkipUnchangedFiles="true" Condition="Exists('$(_UninstallerPublishDir)ClassDailyLand2.Uninstaller.exe')" />
 	</Target>
 
 	<!--
@@ -178,10 +179,11 @@
 	<ItemGroup>
 	  <!-- 更新器：只参与构建（它的 bin 由上面的 CopyUpdater 整目录搬到输出 Update\），
 	       不把更新器程序集加载进主程序进程。以前靠人手在仓库外构建再同步 updater-dist，
-	       现在回归工程依赖：主程序一构建，更新器必然同 Configuration 跟着构建。 -->
-	  <ProjectReference Include="..\ClassDailyLand2.Updater\ClassDailyLand2.Updater.csproj" ReferenceOutputAssembly="false" />
+	       现在回归工程依赖：主程序一构建，更新器必然同 Configuration 跟着构建。
+	       ★ 更新器 / 卸载器不入库（白名单策略）。条件引用：本机有工程就照常构建，公开克隆没有也不会报错。 -->
+	  <ProjectReference Include="..\ClassDailyLand2.Updater\ClassDailyLand2.Updater.csproj" ReferenceOutputAssembly="false" Condition="Exists('$(MSBuildThisFileDirectory)..\ClassDailyLand2.Updater\ClassDailyLand2.Updater.csproj')" />
 	  <!-- 卸载器：同上，只参与构建，产物由 PublishUninstaller 以单文件发布到输出根目录 -->
-	  <ProjectReference Include="..\ClassDailyLand2.Uninstaller\ClassDailyLand2.Uninstaller.csproj" ReferenceOutputAssembly="false" />
+	  <ProjectReference Include="..\ClassDailyLand2.Uninstaller\ClassDailyLand2.Uninstaller.csproj" ReferenceOutputAssembly="false" Condition="Exists('$(MSBuildThisFileDirectory)..\ClassDailyLand2.Uninstaller\ClassDailyLand2.Uninstaller.csproj')" />
 	</ItemGroup>
 
   <!-- LiquidGlass：液态玻璃渲染与控件（折射着色器 + iOS 26 开关等） -->

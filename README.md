@@ -286,14 +286,12 @@ host.RegisterSettings(new SettingsPageSpec(
 
 ## 工程结构
 
-单解决方案 `Class Daily Land 2.slnx`（含 LiquidGlass 子工程）。**仓库内**：
+公开方案 `Class Daily Land 2.slnx`（含 LiquidGlass 子工程）；本机完整副本另用 `Local.slnx`（不入库）。**仓库内**：
 
 | 路径 | 类型 | 说明 |
 | --- | --- | --- |
 | `Class Daily Land 2/` | WPF WinExe | 主程序：岛 / 副岛 / 面板 / 主窗 / 设置中心 / 集成 / 市场 |
 | `ClassDailyLand2.Plugin.Abstractions/` | classlib | 插件契约：`IPlugin` / `IPluginHost` / 各显示位 Spec，无 WPF 依赖 |
-| `ClassDailyLand2.Updater/` | WinExe | 主程序更新器 → 输出 `Update\Updater.exe`（框架依赖 + 单文件夹） |
-| `ClassDailyLand2.DeveloperTool.Updater/` | WinExe | IDE 更新器 `IDEUpdater.exe`（与主更新器同构，差异集中在 `Program.cs`） |
 | `LiquidGlass/` | 7 工程 | 液态玻璃：`Core`（参数 / 弹簧 / 几何）、`Rendering`、`Rendering.Wpf`（HLSL）、`Rendering.DirectX`（DX12/DX11）、`Controls`、`ShaderCompiler`、`Demo` |
 | `Shared/` | 源码链接 | `UpdateContract`（job.json / version.json / SemVer / Zip Slip / Hashing）、市场 HTTP 客户端、`SingleInstanceLock`、`NativeProcess`、卸载契约 |
 | `tests/ClassDailyLand2.Core.Tests/` | xUnit | 13 个文件、213 个用例，覆盖引擎 / 存储 / 插件 / 市场 / 天气 / 灾害 / 作业 / 更新契约 |
@@ -303,18 +301,20 @@ host.RegisterSettings(new SettingsPageSpec(
 | `docs/` | 文档 | 插件开发指南、市场说明、ROADMAP |
 | `.github/workflows/market.yml` | CI | 插件市场上架流水线（见「已知限制」） |
 
-主程序构建时会自动：构建更新器并整目录拷进 `Update\`；把卸载器以**框架依赖单文件**
+主程序构建时会在**本机工程存在的前提下**自动：构建更新器并整目录拷进 `Update\`；把卸载器以**框架依赖单文件**
 发布到输出根；把更新契约源码链接进本程序集（主程序与更新器靠 `job.json` 对话，不共享程序集）。
 
 ---
 
 ## 仓库范围
 
-`.gitignore` 是**白名单模式**：只收主程序、契约、LiquidGlass、`Shared`、示例、测试、工具、
-文档和两个更新器。以下工程 / 目录**不在本仓库**（`git ls-files` 查不到），只在完整开发副本里：
+`.gitignore` 是**白名单模式**：只收主程序、契约、LiquidGlass、`Shared`、示例、测试、工具和文档。
+以下工程 / 目录**不在本仓库**（`git ls-files` 查不到），只在完整开发副本里：
 
 | 未入库 | 说明 |
 | --- | --- |
+| `ClassDailyLand2.Updater/` | 主程序更新器 → 输出 `Update\Updater.exe`（框架依赖 + 单文件夹） |
+| `ClassDailyLand2.DeveloperTool.Updater/` | IDE 更新器 `IDEUpdater.exe`（与主更新器同构，差异集中在 `Program.cs`） |
 | `DeveloperTool/` | 插件 IDE（独立 WinExe，独立版本号） |
 | `ClassDailyLand2.Installer.Online/` | 主程序在线安装器（自包含单文件） |
 | `DeveloperTool.Installer.Online/` | IDE 在线安装器（自包含单文件） |
@@ -323,9 +323,9 @@ host.RegisterSettings(new SettingsPageSpec(
 | `Web/` | 官网静态页（下载入口 + 产品介绍） |
 | `notes/` | 各版本更新说明（发版时 `pack-update.mjs --notes` 读取） |
 
-> 因此：**从公开仓库直接克隆不能完整构建**。`Class Daily Land 2.csproj` 里有指向
-> `ClassDailyLand2.Uninstaller` 的 `ProjectReference`（还有 `CopyUpdater` / `PublishUninstaller`
-> 两个目标），`slnx` 也引用了安装器与 IDE 工程。需要完整工程树才能跑通全量构建。
+> 因此：**公开仓库克隆下来可以直接编译运行主程序**——`ProjectReference` 与 `CopyUpdater` /
+> `PublishUninstaller` 都做了 `Exists()` 条件化，本机没有这些工程时自动跳过，不会报错。
+> 代价是输出里没有 `Update\` 和卸载器 exe，也打不出安装包；出包、改更新器 / IDE 需要完整副本。
 
 ---
 
@@ -389,7 +389,7 @@ host.RegisterSettings(new SettingsPageSpec(
 需要 .NET SDK 10（`net10.0-windows10.0.19041.0`，x64）。
 
 ```bash
-# 全量构建（更新器 / 卸载器由 ProjectReference 带上，随后搬运到输出）
+# 构建方案内工程（本机有更新器 / 卸载器工程时，会由条件 ProjectReference 一并构建并搬运到输出）
 dotnet build "Class Daily Land 2.slnx"
 
 # 只构建主程序（Debug）
@@ -398,7 +398,7 @@ dotnet build "Class Daily Land 2/Class Daily Land 2.csproj"
 # 主程序发布：框架依赖、单目录；Release 自动带 win-x64，RollForward=LatestMajor
 dotnet publish "Class Daily Land 2" -c Release
 
-# 更新器
+# 更新器（仅完整开发副本；未入库工程不随公开克隆存在）
 dotnet publish ClassDailyLand2.Updater -c Release
 
 # 测试（213 个用例）
@@ -461,8 +461,9 @@ URL 或 sha256 不合法只标记该通道不可用，不影响其它通道。ID
 
 ## 已知限制
 
-- **干净克隆不可全量构建**：安装器 / 卸载器 / IDE 工程按白名单策略不入库，而 csproj 与 slnx
-  仍引用它们（见[仓库范围](#仓库范围)）。
+- **公开克隆缺发版件**：更新器 / 卸载器 / 安装器 / IDE 工程按白名单策略不入库。主程序可直接构建运行，
+  但输出无 `Update\` 与卸载器 exe，出包需完整开发副本（用不入库的 `Local.slnx` 打开全部工程）。
+  更新器缺失时「检查更新」会给出可读错误并跳过预复制，不会崩。
 - **老用户要再跑一次安装器才有“卸载”**：`UninstallString` 只有在线安装器会写，更新器不补注册表。
 - **更新器缺组件自愈**：更新包缺 `Update\Updater.exe` 时，更新器会尝试从包内补回；
   打包脚本也会拦下缺主程序 / 缺更新器的残包。1.8.3 曾因 publish 阶段漏搬 `Update\` 出过事故。
