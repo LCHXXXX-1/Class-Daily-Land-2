@@ -131,7 +131,7 @@ public sealed class ScheduleEngine
     public List<(int Index, Period Period, string Course)> CoursesOfDay(DateTime date)
     {
         var periods = PeriodsFor(date);
-        var courses = DecorateDuplicates(CoursesFor(date));
+        var courses = CleanNames(CoursesFor(date));
         var list = new List<(int, Period, string)>();
         for (var i = 0; i < periods.Count; i++)
         {
@@ -153,8 +153,8 @@ public sealed class ScheduleEngine
     {
         var periods = PeriodsFor(date);
         var courses = _file.TempAdjust.Matches(date.Date)
-            ? DecorateDuplicates(Pad(_file.TempAdjust.Courses ?? new List<string>(), periods.Count))
-            : DecorateDuplicates(CoursesFor(date));
+            ? CleanNames(Pad(_file.TempAdjust.Courses ?? new List<string>(), periods.Count))
+            : CleanNames(CoursesFor(date));
 
         var list = new List<(int, Period, string)>(periods.Count);
         for (var i = 0; i < periods.Count; i++)
@@ -184,7 +184,7 @@ public sealed class ScheduleEngine
         {
             Logger.Current?.Trace("[课表计算] 今天命中临时调课，逐节覆盖课程名");
             var periods = PeriodsFor(today);
-            var temp = DecorateDuplicates(Pad(_file.TempAdjust.Courses ?? new List<string>(), periods.Count));
+            var temp = CleanNames(Pad(_file.TempAdjust.Courses ?? new List<string>(), periods.Count));
             items = new List<(int, Period, string)>();
             for (var i = 0; i < periods.Count; i++)
             {
@@ -295,8 +295,8 @@ public sealed class ScheduleEngine
     {
         var periods = PeriodsFor(now.Date);
         var courses = _file.TempAdjust.Matches(now.Date)
-            ? DecorateDuplicates(Pad(_file.TempAdjust.Courses ?? new List<string>(), periods.Count))
-            : DecorateDuplicates(CoursesFor(now.Date));
+            ? CleanNames(Pad(_file.TempAdjust.Courses ?? new List<string>(), periods.Count))
+            : CleanNames(CoursesFor(now.Date));
 
         var status = Compute(now, advanceMinutes, offsetSeconds);
         var currentIndex = status.IsOngoing ? status.Index : int.MinValue;
@@ -331,30 +331,12 @@ public sealed class ScheduleEngine
     static int EndSec(Period p) => TimeUtil.TryParseSeconds(p.End, out var s) ? s : 0;
 
     /// <summary>
-    /// 同一天里重名的课程加序号：「自习、自习、数学自习」→「自习(1)、自习(2)、数学自习」。
-    /// 名字不同就不加。课表里存的仍是原名（编辑器看到的是原文），编号只出现在展示/读取这一层。
+    /// 只做去空格。**同一天重名的课不再加序号**：以前「自习、自习」会变成
+    /// 「自习(1)、自习(2)」，科目后面那个括号（用户明确不要）就是它，
+    /// 现在一律用原名；课表里存的本来就一直是原名。
     /// </summary>
-    internal static List<string> DecorateDuplicates(IEnumerable<string> raw)
-    {
-        var list = raw.Select(c => (c ?? "").Trim()).ToList();
-        var counts = list
-            .Where(c => c.Length > 0)
-            .GroupBy(c => c, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
-
-        var seen = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        for (var i = 0; i < list.Count; i++)
-        {
-            var name = list[i];
-            if (name.Length == 0) continue;
-            if (!counts.TryGetValue(name, out var total) || total <= 1) continue;
-
-            seen.TryGetValue(name, out var n);
-            seen[name] = ++n;
-            list[i] = $"{name}({n})";
-        }
-        return list;
-    }
+    internal static List<string> CleanNames(IEnumerable<string> raw) =>
+        raw.Select(c => (c ?? "").Trim()).ToList();
 
     /// <summary>该节次在主课表 periods 里的下标（周末下午的自定义节次返回 -1）。</summary>
     static int IndexOfMain(Timetable main, Period p)

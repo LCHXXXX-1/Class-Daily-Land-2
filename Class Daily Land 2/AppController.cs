@@ -93,12 +93,6 @@ public sealed class AppController
 
     readonly DispatcherTimer _tick = new() { Interval = TimeSpan.FromSeconds(1) };
 
-    /// <summary>作业提交时间看门狗：每秒扫一遍，到点就通知 + 重排作业区。</summary>
-    readonly HomeworkDueWatcher _homeworkDue = new();
-
-    /// <summary>提交时段内每 5 秒重扫一次；记录每条作业上次扫的时间。</summary>
-    readonly Dictionary<string, DateTime> _dueSweepAt = new(StringComparer.Ordinal);
-
     // ————— 状态演示：在**真实灵动岛**上按倍速跑一遍 —————
     // 演示期间 Tick 的状态来源改成模拟时钟，其它（副岛、主窗、插件）照旧跟随，
     // 这样用户看到的就是岛上真实的表现，而不是对话框里另画的预览。
@@ -248,6 +242,9 @@ public sealed class AppController
         Settings.Load();
         Log.Step("启动", $"设置加载完成（被修正 {Settings.RepairedKeys.Count} 项）", sw.ElapsedMilliseconds);
 
+        // 慢帧探针（诊断）：要读开发者选项，所以必须等设置加载完再决定挂不挂
+        Views.GpuAccel.EnableFrameProbe(Settings.Bool("developer_mode"));
+
         // 内存日志上限（500~3000）跟着设置走，用户在日志页改完立刻生效
         Log.Capacity = Settings.Int("log_max_lines");
         Log.Step("启动", $"日志上限 {Log.Capacity} 行");
@@ -255,10 +252,11 @@ public sealed class AppController
         // 异常退出检测：正常关闭会删掉运行标记；标记还在 = 上一次没走正常流程就结束了
         CheckAbnormalExit();
 
-        // 正常关机 / 重启：系统会先发 WM_QUERYENDSESSION（WPF 转成 SessionEnding），
-        // 趁这一刻把运行标记清掉，下次开机就不会被误判成上次异常退出。
+        // 正常关机 / 重启 / 注销：系统会先发 WM_QUERYENDSESSION（WPF 转成 SessionEnding），
+        // 趁这一刻停表收尾 + 清运行标记 —— 继续每秒跑 Tick（重画岛 / 插件 RaiseTick / Toast）
+        // 会在窗口被拆的过程中抛异常，报错窗弹在关机界面上（用户看到的"关机会报错"）。
         if (Application.Current is { } app)
-            app.SessionEnding += (_, _) => ClearRunningMarker();
+            app.SessionEnding += (_, _) => OnSessionEnding();
         sw.Restart();
 
         Schedule = new ScheduleManager(Paths);
@@ -818,8 +816,7 @@ public sealed class AppController
         // RefreshPluginContent 内部比内容签名，没变就直接返回。
         Main.RefreshPluginContent();
 
-        // 作业提交时间：到点弹 Windows 通知，并把作业区重排（顶置 / 沉底）
-        CheckHomeworkDue(now);
+        // 作业提交时间不再置顶/沉底，到点也不弹通知（手动输入框只做截止标注），看门狗已撤
 
         // 每秒把快照推给插件（插件在自己的回调里读，不再各自去摸 Manager）
         Plugins.RaiseTick(BuildSnapshot(status, text));
@@ -827,137 +824,6 @@ public sealed class AppController
         DetectEdges(status);
         _last = status;
         _firstTick = false;
-    }
-
-    /// <summary>
-    /// 作业提交时间看门狗（每秒）。
-    ///   · 刚到点 → 写 due_fired（重启后不会重复提醒）+ 弹一条 Windows 通知；
-    ///   · 排位变了（顶置 / 沉底 / 跨天）→ 重画作业区。
-    /// 判断与排位规则全在 <see cref="HomeworkDue"/>，这里只负责"落地"。
-    /// </summary>
-    void CheckHomeworkDue(DateTime now)
-    {
-        var justDue = _homeworkDue.Tick(Homework.Items, now);
-
-        if (justDue.Count > 0)
-        {
-            var stamp = HomeworkDue.ToText(now);
-            foreach (var item in justDue) item.DueFired = stamp;
-
-            // 一次落盘：Changed 会顺带刷新主窗与当天的历史快照
-            Homework.Save();
-            _homeworkDue.Tick(Homework.Items, now);   // 标记落盘后重算一次签名，下一拍不再判成"变了"
-        }
-
-        if (_homeworkDue.LayoutChanged) Main?.RefreshHomework();
-
-        // 到点的那几行：重建行之后统一扫一次
-        if (justDue.Count > 0) Main?.FlashHomeworkDue(justDue);
-
-        // 提交时段内每 5 秒再扫一次（直接动画当前行，不重建列表）
-        var sweepNow = CollectDueSweeps(now, justDue);
-        if (sweepNow.Count > 0) Main?.FlashHomeworkNow(sweepNow);
-
-        // 同一拍到点的作业合成**一条**通知（同一节下课时，多个科目一起交）
-        if (justDue.Count > 0) NotifyHomeworkDue(justDue);
-    }
-
-    /// <summary>
-    /// 找出「正在提交时段内、距上次扫色已满 5 秒」的作业。
-    /// 到点那一拍已经由 FlashHomeworkDue 处理，这里排除掉，避免同一秒扫两次。
-    /// </summary>
-    List<HomeworkItem> CollectDueSweeps(DateTime now, IReadOnlyList<HomeworkItem> exclude)
-    {
-        var excluded = exclude.Select(HomeworkDue.KeyOf).ToHashSet(StringComparer.Ordinal);
-        var list = new List<HomeworkItem>();
-
-        foreach (var item in Homework.Items)
-        {
-            var key = HomeworkDue.KeyOf(item);
-            if (HomeworkDue.SlotOf(item, now) != HomeworkSlot.Top)
-            {
-                _dueSweepAt.Remove(key);
-                continue;
-            }
-
-            if (_dueSweepAt.TryGetValue(key, out var last) &&
-                now - last < TimeSpan.FromSeconds(5))
-                continue;
-
-            _dueSweepAt[key] = now;
-            if (!excluded.Contains(key)) list.Add(item);
-        }
-
-        // 删掉的作业不会再把 key 清掉，偶尔剪一次
-        if (_dueSweepAt.Count > 512)
-        {
-            var alive = Homework.Items.Select(HomeworkDue.KeyOf).ToHashSet(StringComparer.Ordinal);
-            foreach (var key in _dueSweepAt.Keys.Where(k => !alive.Contains(k)).ToList())
-                _dueSweepAt.Remove(key);
-        }
-
-        return list;
-    }
-
-    /// <summary>
-    /// 「本节下课需要提交作业」——同一次到点的作业按科目聚合成一条通知：
-    ///
-    ///   本节下课需要提交作业
-    ///   语文：背诵课文　默写单词
-    ///
-    ///   数学：习题 1.2
-    ///
-    /// 同科目多条作业并在一行，科目之间空一行；不逐条弹，不然一节下课时屏幕会被刷满。
-    /// </summary>
-    void NotifyHomeworkDue(IReadOnlyList<HomeworkItem> items)
-    {
-        var groups = new List<(string Subject, List<string> Contents)>();
-        foreach (var item in items)
-        {
-            var content = (item.Content ?? "").Trim().Replace('\r', ' ').Replace('\n', ' ');
-            if (content.Length == 0) continue;
-            if (content.Length > 20) content = content[..20] + "…";
-
-            var subject = string.IsNullOrWhiteSpace(item.Subject) ? "作业" : item.Subject.Trim();
-            var index = groups.FindIndex(g => string.Equals(g.Subject, subject, StringComparison.Ordinal));
-            if (index < 0) groups.Add((subject, new List<string> { content }));
-            else groups[index].Contents.Add(content);
-        }
-        if (groups.Count == 0) return;
-
-        // ★ Windows 的 toast 正文最多 4 行：前 3 行写详细科目，剩下的一律收成
-        //   「还有 N 科：物理、化学」放在第 4 行，避免 Windows 把后面几行静默吃掉。
-        var ordered = groups.OrderBy(g => g.Subject, StringComparer.CurrentCulture).ToList();
-        var lines = new List<string>();
-        var detailCount = ordered.Count <= 4 ? ordered.Count : 3;
-        for (var i = 0; i < detailCount; i++)
-        {
-            var group = ordered[i];
-            var text = group.Contents.Count <= 1
-                ? group.Contents.FirstOrDefault() ?? ""
-                : $"{group.Contents[0]} 等 {group.Contents.Count} 项";
-            var line = $"{group.Subject}：{text}";
-            if (line.Length > 28) line = line[..28] + "…";
-            lines.Add(line);
-        }
-        if (ordered.Count > 4)
-        {
-            lines.Add($"还有 {ordered.Count - 3} 科：" +
-                      string.Join("、", ordered.Skip(3).Select(g => g.Subject)));
-        }
-
-        var body = string.Join("\n", lines);
-
-        // 关掉提醒只是**不弹通知**：due_fired 已经写了、作业区照样顶到第一行，
-        // 排序和打扰是两件事，别一起关掉
-        if (!Settings.Bool("homework_notify_enabled"))
-        {
-            Log?.Info($"[作业到点] 提醒已关闭（作业仍顶到第一位）：\n{body}");
-            return;
-        }
-
-        Log?.Info($"[作业到点] 已顶到作业区第一位：\n{body}");
-        Tray?.Balloon("本节下课需要提交作业", body, 8);
     }
 
     /// <summary>上课瞬间弹「上课了！」（绿字），下课瞬间弹「下课了！」（白字）。</summary>
@@ -1403,7 +1269,8 @@ public sealed class AppController
             return;
         }
 
-        var window = new Views.HomeworkEditorWindow(Homework, HomeworkHistory, Schedule)
+        // 提交时间已是手填输入框，不再需要课表；传 Settings 是为了挂和设置窗一致的玻璃背板
+        var window = new Views.HomeworkEditorWindow(Homework, HomeworkHistory, Settings)
         {
             Owner = Main?.IsVisible == true ? Main : null,
         };
@@ -1617,8 +1484,46 @@ public sealed class AppController
         Island.StartWakeup(Settings.Bool("island_wake_animation"));
     }
 
+    /// <summary>收尾进行中（关机 / 注销 / 退出）：这期间未处理的异常只留日志，不弹报错窗。</summary>
+    public bool IsEnding { get; private set; }
+
+    /// <summary>
+    /// 系统关机 / 重启 / 注销的前置处理（SessionEnding，进程被杀之前唯一还能干净做事的时刻）：
+    /// 停掉每秒 Tick 与动画计时器、落盘设置/课表、清运行标记。
+    /// 若用户最终取消了关机（会话没结束），3 秒后自动恢复运行。
+    /// </summary>
+    void OnSessionEnding()
+    {
+        IsEnding = true;
+
+        _tick.Stop();
+        _alertClear?.Stop();
+        try { _demoTimer?.Stop(); } catch { /* 收尾路径不抛 */ }
+
+        try { Audio?.Shutdown(); } catch { }
+        try { Weather?.Flush(); } catch { }
+        try { Settings.Save(); Schedule.Save(); } catch (Exception ex) { Log?.Warn("[关机] 收尾保存失败：" + ex.Message); }
+
+        ClearRunningMarker();
+        Log?.Info("[关机] 会话结束预告：已停表落盘并清运行标记");
+
+        // 有些程序会否决这次关机：进程还活着才会走到这里 —— 恢复运行；
+        // 真关机时进程已随会话结束，这个计时器根本没有下一拍。
+        var revive = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        revive.Tick += (_, _) =>
+        {
+            revive.Stop();
+            if (!IsEnding) return;
+            IsEnding = false;
+            Log?.Info("[关机] 会话未结束（关机被取消），恢复运行");
+            _tick.Start();
+        };
+        revive.Start();
+    }
+
     public void Exit()
     {
+        IsEnding = true;
         _tick.Stop();
         _alertClear?.Stop();
         try { Plugins?.ShutdownAll(); }
@@ -1732,6 +1637,8 @@ public sealed class AppController
         }
 
         Log.Info("[重启] 用户请求重启软件");
+        IsEnding = true;   // 本进程接下来的拆窗异常不再弹报信窗
+        _tick.Stop();      // 拆窗期间还跑每秒 Tick 会踩到已销毁的窗口
 
         // 先把"正常关闭"该做的做了：运行标记必须清掉，否则新实例会误报"上次异常退出"
         try { Plugins?.ShutdownAll(); } catch (Exception ex) { Log?.Warn("[重启] 卸载插件失败：" + ex.Message); }
@@ -1756,6 +1663,7 @@ public sealed class AppController
 
     public void Shutdown()
     {
+        IsEnding = true;   // App.OnExit 收尾：拆窗 / 释放托盘期间的异常只留日志
         Log?.Section("ClassDailyLand2 退出");
         if (_startedAt != default)
         {

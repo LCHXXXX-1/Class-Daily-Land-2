@@ -24,4 +24,18 @@
   <Project Path="tests/ClassDailyLand2.Core.Tests/ClassDailyLand2.Core.Tests.csproj">
     <Build Solution="Release|*" Project="false" />
   </Project>
+  <!--
+    LiquidGlass：主工程 csproj 里是 ProjectReference，但不在本方案内时
+    VS 不给它们做还原（报"找不到项目信息/不属于当前解决方案"+ 输出 dll 路径不存在）。
+    补进方案让 VS 的还原图覆盖到；ShaderCompiler 是 Rendering.Wpf 的构建期工具，
+    同样只借构建顺序，一并列出保证还原。
+  -->
+  <Folder Name="/LiquidGlass/">
+    <Project Path="LiquidGlass/src/LiquidGlass.Core/LiquidGlass.Core.csproj" />
+    <Project Path="LiquidGlass/src/LiquidGlass.Rendering/LiquidGlass.Rendering.csproj" />
+    <Project Path="LiquidGlass/src/LiquidGlass.Rendering.Wpf/LiquidGlass.Rendering.Wpf.csproj" />
+    <Project Path="LiquidGlass/src/LiquidGlass.Rendering.DirectX/LiquidGlass.Rendering.DirectX.csproj" />
+    <Project Path="LiquidGlass/src/LiquidGlass.Controls/LiquidGlass.Controls.csproj" />
+    <Project Path="LiquidGlass/tools/LiquidGlass.ShaderCompiler/LiquidGlass.ShaderCompiler.csproj" />
+  </Folder>
 </Solution>

@@ -183,17 +183,27 @@ public partial class LogPage : UserControl
 
     string FileSizeText()
     {
+        // ★ 每来一行日志都会走到这里（UpdateCount → FileSizeText）。
+        //   原来每次都 File.Exists + new FileInfo(...).Length，等于拿两三个文件系统调用
+        //   换一个只精确到 0.1KB 的数字。缓存 1 秒：显示上完全看不出差别，IO 直接降到 1/秒。
+        var now = Environment.TickCount64;
+        if (now - _fileSizeTick < 1000) return _fileSizeText;
+        _fileSizeTick = now;
+
         try
         {
             var path = (DataContext as SettingsViewModel)?.Ctx?.Paths?.Log;
-            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return "尚未写入";
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return _fileSizeText = "尚未写入";
             var length = new FileInfo(path).Length;
-            return length < 1024 ? $"{length} B"
+            return _fileSizeText = length < 1024 ? $"{length} B"
                 : length < 1024 * 1024 ? $"{length / 1024.0:0.#} KB"
                 : $"{length / 1024.0 / 1024.0:0.#} MB";
         }
-        catch { return "未知"; }
+        catch { return _fileSizeText = "未知"; }
     }
+
+    long _fileSizeTick;
+    string _fileSizeText = "尚未写入";
 
     /// <summary>
     /// 滚到最新一行。
@@ -207,16 +217,23 @@ public partial class LogPage : UserControl
     {
         if (_view.Count == 0) return;
 
-        var inner = FindScrollViewer(LogList);
-        if (inner is not null)
+        // 内层 ScrollViewer 找一次就记住：这个方法每来一行日志都会被调，
+        // 每次重走一遍可视树（递归到模板深处）纯属浪费。
+        // 模板换了（重设 Style / 换主题）才失效，那时 _innerScroll 会脱离可视树，这里会重新找。
+        if (_innerScroll is null || !_innerScroll.IsLoaded)
+            _innerScroll = FindScrollViewer(LogList);
+
+        if (_innerScroll is not null)
         {
-            inner.ScrollToEnd();
+            _innerScroll.ScrollToEnd();
             return;
         }
 
         // 模板还没套上（极早期调用）时退回旧做法，至少能滚到
         LogList.ScrollIntoView(_view[^1]);
     }
+
+    ScrollViewer? _innerScroll;
 
     static ScrollViewer? FindScrollViewer(DependencyObject root)
     {

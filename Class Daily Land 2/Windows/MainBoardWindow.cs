@@ -135,9 +135,6 @@ public sealed class MainBoardWindow : Window
     string _badgeKey = "\u0000";
     string _sectionKey = "\u0000";
 
-    /// <summary>刚进入提交时段、等待做「变红 → 扫过 → 恢复」动画的作业（按 KeyOf 匹配）。</summary>
-    HashSet<string>? _dueFlashPending;
-
     public event Action? PrevDutyRequested;
     public event Action? NextDutyRequested;
     public event Action? AttendanceRequested;
@@ -316,13 +313,10 @@ public sealed class MainBoardWindow : Window
     /// 作业列表：按学科分组（同原版 get_grouped_homework），组标题「学科 (日期)」，
     /// 组内条目「  1. 内容」编号。
     ///
-    /// ★ 排位的单位是**整个科目板块**（详细规则见 <see cref="HomeworkDue"/>）：
-    ///     ① 提交时段内（本节下课 → 下节上课）：整块顶到最前
-    ///     ② 正常（还没到提交时间 / 没设提交时间）：原文件顺序
-    ///     ③ 补交：正常作业之后
-    ///     ④ 已过提交时间（时段结束）：整块沉到最底
-    ///   同一科目有几条作业时，只要还有一条在时段内，整块就在最前面；
-    ///   全部过完时段，整块一起沉底。分段只是**渲染顺序**，homework.json 里的顺序一点没动。
+    /// ★ 已取消自动排序：不再按「提交时段」把科目板块顶到最前 / 沉到最底，
+    ///   整表一律按 homework.json 的原顺序渲染（置顶区 _homeworkPinned 常空置隐藏）。
+    ///   组标题括号里：有日期备注显示日期，否则显示手填的文字提交时间（「历史（不交）」）；
+    ///   解析成时刻的提交时间仍是行尾「HH:mm 截止 / 已过提交时间」小字（<see cref="HomeworkDue.BoardHint"/>）。
     /// </summary>
     public void RefreshHomework()
     {
@@ -332,91 +326,16 @@ public sealed class MainBoardWindow : Window
         _homeworkPinned.Children.Clear();
 
         var items = _homework.Items;
-        var now = DateTime.Now;
 
-        // 先按科目归组，再给整个板块定段位 —— 这样"物理两样作业"不会拆成两段，
-        // 也不会出现一半在顶、一半在底的情况。
-        var groups = GroupBySubject(items)
-            .Select((group, index) => new
-            {
-                Group = group,
-                Index = index,
-                Slot = HomeworkDue.GroupSlot(group.Items, now),
-                // 时段内的板块：最近开始提交的排最前（只看真正在时段内那条）
-                TopDue = group.Items
-                    .Where(i => HomeworkDue.SlotOf(i, now) == HomeworkSlot.Top)
-                    .Select(i => i.DueTime ?? DateTime.MinValue)
-                    .DefaultIfEmpty(DateTime.MinValue)
-                    .Max(),
-            })
-            .OrderBy(x => (int)x.Slot)
-            .ThenByDescending(x => x.Slot == HomeworkSlot.Top ? x.TopDue : DateTime.MinValue)
-            // 不同科目同一时刻交：按科目名排序，保证每次刷新顺序一致
-            // （非 Top 段的板块这里键都是空串，仍按原文件顺序）
-            .ThenBy(x => x.Slot == HomeworkSlot.Top ? x.Group.Subject : "", StringComparer.CurrentCulture)
-            .ThenBy(x => x.Index)
-            .ToList();
-
-        var pinned = groups.Where(x => x.Slot == HomeworkSlot.Top).ToList();
-        var rest = groups.Where(x => x.Slot != HomeworkSlot.Top).ToList();
+        var groups = GroupBySubject(items);
 
         _homeworkEmpty.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        _homeworkPinned.Visibility = Visibility.Collapsed;
+        _homeworkDivider.Visibility = Visibility.Collapsed;
+        _homeworkScroll.Visibility = items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
 
-        if (items.Count == 0)
-        {
-            _homeworkPinned.Visibility = Visibility.Collapsed;
-            _homeworkDivider.Visibility = Visibility.Collapsed;
-            _homeworkScroll.Visibility = Visibility.Collapsed;
-        }
-        else if (pinned.Count == 0)
-        {
-            // 没有置顶作业：全部放进滚动区
-            _homeworkPinned.Visibility = Visibility.Collapsed;
-            _homeworkDivider.Visibility = Visibility.Collapsed;
-            _homeworkScroll.Visibility = Visibility.Visible;
-            foreach (var entry in rest)
-                RenderGroup(entry.Group, fromFont, _homeworkPanel);
-        }
-        else
-        {
-            // 先把置顶区渲染出来，量一下高度
-            _homeworkPinned.Visibility = Visibility.Visible;
-            foreach (var entry in pinned)
-                RenderGroup(entry.Group, fromFont, _homeworkPinned);
-
-            var layoutWidth = ActualWidth > 0
-                ? ActualWidth
-                : (Width > 0 ? Width : WindowUtil.WorkAreaDip(this).Width * _widthRatio);
-            var contentWidth = Math.Max(120, layoutWidth - PadX * 2);
-            _homeworkPinned.Measure(new Size(contentWidth, double.PositiveInfinity));
-
-            // 置顶作业堆到当前机器屏幕工作区的 2/3 或更高：不再钉住，整块一起滚。
-            // 用 SystemParameters.WorkArea（DIP，已排除任务栏），换分辨率 / 缩放 / 任务栏高度都能自适应。
-            var tooTall = _homeworkPinned.DesiredSize.Height >= WindowUtil.WorkAreaDip(this).Height * 2.0 / 3.0;
-            if (tooTall)
-            {
-                // 把已经渲染好的置顶行整体搬到滚动区（保留行与正在跑的动画）
-                var children = _homeworkPinned.Children.Cast<UIElement>().ToList();
-                _homeworkPinned.Children.Clear();
-                foreach (var child in children) _homeworkPanel.Children.Add(child);
-
-                _homeworkPinned.Visibility = Visibility.Collapsed;
-                _homeworkDivider.Visibility = Visibility.Collapsed;
-                _homeworkScroll.Visibility = Visibility.Visible;
-
-                foreach (var entry in rest)
-                    RenderGroup(entry.Group, fromFont, _homeworkPanel);
-            }
-            else
-            {
-                _homeworkPinned.Visibility = Visibility.Visible;
-                _homeworkDivider.Visibility = rest.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-                _homeworkScroll.Visibility = rest.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-
-                foreach (var entry in rest)
-                    RenderGroup(entry.Group, fromFont, _homeworkPanel);
-            }
-        }
+        foreach (var entry in groups)
+            RenderGroup(entry, fromFont, _homeworkPanel);
 
         if (_homeworkScroll.Visibility == Visibility.Visible) _homeworkScroll.ScrollToVerticalOffset(0);
         _scrollDirection = 1;
@@ -426,9 +345,6 @@ public sealed class MainBoardWindow : Window
         //   否则新加一堆作业窗口还是原来那么高（滚动条不出现），删完又留下一大片空白。
         //   放到 Loaded 优先级，等布局跑完再量 DesiredSize。
         Dispatcher.BeginInvoke(new Action(Reposition), DispatcherPriority.Loaded);
-
-        // 本轮能匹配到的到点行已经在 RenderGroup 里开始扫色；没匹配上的不再等
-        _dueFlashPending = null;
     }
 
     /// <summary>按学科归组，保持首次出现的顺序（LinkedDictionary 语义）。</summary>
@@ -440,7 +356,8 @@ public sealed class MainBoardWindow : Window
             var subject = (item.Subject ?? "").Trim();
             var content = (item.Content ?? "").Trim();
             if (content.Length == 0) continue;
-            var date = string.IsNullOrEmpty(item.Date) ? "" : item.Date.Trim();
+            // 括号里优先放日期备注；没有日期就放手填的文字提交时间（「历史（不交）」这种）
+            var date = string.IsNullOrEmpty(item.Date) ? HomeworkDue.DueNote(item) : item.Date.Trim();
             var idx = groups.FindIndex(g => string.Equals(g.Subject, subject, StringComparison.Ordinal));
             if (idx < 0)
             {
@@ -499,80 +416,8 @@ public sealed class MainBoardWindow : Window
 
             host.Children.Add(row);
             row.Tag = item;
-            if (_dueFlashPending is not null && _dueFlashPending.Remove(HomeworkDue.KeyOf(item)))
-                StartDueSweep(row);
             if (Math.Abs(fromFont - _fontSize) >= 0.01) AnimateFont(row, _fontSize, fromFont);
         }
-    }
-
-    /// <summary>
-    /// 刚进入提交时段的作业：文字先变红，再从左边扫回正常色。
-    /// 由 <see cref="AppController.CheckHomeworkDue"/> 在到点那一刻调用。
-    ///
-    /// 这里**只登记**，不立刻开动画：到点时 <c>Homework.Save()</c> 已经排队了一次
-    /// <see cref="RefreshHomework"/>，那次重建行的时候统一触发；否则刚开动画就被重建冲掉。
-    /// </summary>
-    public void FlashHomeworkDue(IReadOnlyList<HomeworkItem> items)
-    {
-        if (items.Count == 0) return;
-        _dueFlashPending ??= new HashSet<string>(StringComparer.Ordinal);
-        foreach (var item in items) _dueFlashPending.Add(HomeworkDue.KeyOf(item));
-    }
-
-    /// <summary>
-    /// 提交时段内每 5 秒重扫一次：直接给**当前已经渲染好的**行开动画（不重建列表，
-    /// 这样置顶区的滚动位置和分隔线都不会被打断）。
-    /// </summary>
-    public void FlashHomeworkNow(IReadOnlyList<HomeworkItem> items)
-    {
-        if (items.Count == 0) return;
-        var keys = items.Select(HomeworkDue.KeyOf).ToHashSet(StringComparer.Ordinal);
-
-        foreach (var panel in new[] { _homeworkPinned, _homeworkPanel })
-        {
-            foreach (var row in panel.Children.OfType<TextBlock>())
-            {
-                if (row.Tag is HomeworkItem item && keys.Contains(HomeworkDue.KeyOf(item)))
-                    StartDueSweep(row);
-            }
-        }
-    }
-
-    /// <summary>红字 → 从左到右扫回正常色（1.4 秒）。扫过的部分恢复成主题文字色。</summary>
-    void StartDueSweep(TextBlock row)
-    {
-        var normal = (BoardText as SolidColorBrush)?.Color
-                     ?? (Palette.IsDark ? Color.FromRgb(0xE6, 0xE6, 0xE6) : Color.FromRgb(0x1A, 0x1A, 0x1A));
-        var red = Color.FromRgb(0xD1, 0x34, 0x38);   // Fluent 的 Critical 红
-
-        var brush = new LinearGradientBrush
-        {
-            StartPoint = new Point(0, 0),
-            EndPoint = new Point(1, 0),
-            MappingMode = BrushMappingMode.RelativeToBoundingBox,
-        };
-        // 0 正常 | A 正常 | B 红 | 1 红；A/B 从 0 推到 1 = 正常色从左往右吃掉红色
-        var keepStart = new GradientStop(normal, 0);
-        var edgeA = new GradientStop(normal, 0);
-        var edgeB = new GradientStop(red, 0);
-        var keepEnd = new GradientStop(red, 1);
-        brush.GradientStops.Add(keepStart);
-        brush.GradientStops.Add(edgeA);
-        brush.GradientStops.Add(edgeB);
-        brush.GradientStops.Add(keepEnd);
-
-        row.Foreground = brush;
-
-        DoubleAnimation MakeAnim() => new(0, 1, TimeSpan.FromSeconds(1.4))
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut },
-        };
-
-        var animA = MakeAnim();
-        var animB = MakeAnim();
-        animA.Completed += (_, _) => row.Foreground = BoardText;   // 扫完恢复主题色
-        edgeA.BeginAnimation(GradientStop.OffsetProperty, animA);
-        edgeB.BeginAnimation(GradientStop.OffsetProperty, animB);
     }
 
     /// <summary>设置里改了「触屏优化」后重新落一次滑动能力（幂等，尺寸在设置窗那边处理）。</summary>
@@ -820,6 +665,21 @@ public sealed class MainBoardWindow : Window
 
     public void ApplySettings(SettingsManager s)
     {
+        // ★ 与主窗无关的设置项不该让整块板子重排。
+        //   AppController.OnSettingsChanged 对**每一个**改动的键都会调到这里
+        //   （日志上限、天气刷新间隔、插件设置、灾害阈值…），而下面的流程是：
+        //   换材质（DWM 调用）→ 重建插件区块/徽标/天气胶囊 → 两次 Measure →
+        //   两次 UpdateLayout → 重新贴边。值没变时这一整套的产出和现在一模一样，
+        //   所以先比一遍"真正影响主窗的那些键"，没变就直接返回。
+        var settingsKey = string.Join("\u0001",
+            s.Int("main_font_size"), s.Int("main_width_ratio"), s.Int("main_opacity"),
+            s.Bool("settings_acrylic"), s.Bool("settings_mica"),
+            s.Str("board_bg_mode"), s.Str("board_bg_color"), s.Str("board_bg_image"),
+            s.Bool("homework_auto_scroll"), s.Int("homework_scroll_step"),
+            s.Int("homework_scroll_pause_ms"), s.Int("homework_scroll_interval_ms"));
+        if (settingsKey == _appliedSettingsKey) return;
+        _appliedSettingsKey = settingsKey;
+
         _fontSize = Math.Clamp(s.Int("main_font_size"), 10, 34);
         _widthRatio = Math.Clamp(s.Int("main_width_ratio"), 10, 80) / 100.0;
         _opacity = Math.Clamp(s.Int("main_opacity"), 30, 100) / 100.0;
@@ -842,6 +702,9 @@ public sealed class MainBoardWindow : Window
         _stack.UpdateLayout();
         Reposition();              // 底板 padding 变了，窗口高度得跟着重算
     }
+
+    /// <summary>上次真正应用过的「主窗相关设置」签名，用来跳过无关设置引起的整窗重排。</summary>
+    string _appliedSettingsKey = "\u0000";
 
     /// <summary>
     /// 拖动滑块时的高频预览：不重建作业 DOM，只就地做字号过渡并重排。
@@ -1170,29 +1033,18 @@ public sealed class MainBoardWindow : Window
         var width = Math.Max(190, Math.Round(work.Width * _widthRatio));
         Width = width;
 
-        // 作业滚动区一直可以长到"工作区底部 - 顶部标题余量"：以前卡在 50% 屏高，
-        // 屏幕高时明明还有地方却提前出滚动条。
-        _homeworkScroll.MaxHeight = Math.Max(80, work.Height - 100);
-
         // 内容宽度 = 窗口宽 - 左右内边距（必须在此约束下测量，否则文本按自然宽度撑开）
         var contentWidth = Math.Max(60, width - PadX * 2);
         _stack.Width = contentWidth;
+
+        // 作业滚动区的预算 = 工作区高 - 上下内边距 - **实测**的其余内容（标题行 / 值日 / 出勤 /
+        // 下方插件区块）。以前固定留 100：天气胶囊或徽标把标题行撑到第二行、或作业区下面挂了
+        // 插件区块时根本留不够，滚动区底边顶出窗口 —— 滚到头最后一项作业正好被窗口下缘裁掉。
+        _homeworkScroll.MaxHeight = double.PositiveInfinity;
         _stack.Measure(new Size(contentWidth, double.PositiveInfinity));
-
-        // 置顶区在滚动区外面，会占掉一块高度：滚动区的高度上限要相应减掉，
-        // 否则"置顶 + 滚动"加起来会顶出屏幕，底部插件被裁掉。
-        if (_homeworkPinned.Visibility == Visibility.Visible)
-        {
-            var pinnedHeight = _homeworkPinned.DesiredSize.Height;
-            if (_homeworkDivider.Visibility == Visibility.Visible)
-                pinnedHeight += _homeworkDivider.Height + _homeworkDivider.Margin.Top + _homeworkDivider.Margin.Bottom;
-
-            if (pinnedHeight > 0)
-            {
-                _homeworkScroll.MaxHeight = Math.Max(80, work.Height - 100 - pinnedHeight);
-                _stack.Measure(new Size(contentWidth, double.PositiveInfinity));
-            }
-        }
+        var fixedPart = Math.Max(0, _stack.DesiredSize.Height - _homeworkScroll.DesiredSize.Height);
+        _homeworkScroll.MaxHeight = Math.Max(80, work.Height - PadY * 2 - fixedPart);
+        _stack.Measure(new Size(contentWidth, double.PositiveInfinity));
 
         var desired = _stack.DesiredSize.Height + PadY * 2;
         if (double.IsNaN(desired) || desired <= 0) desired = 220;

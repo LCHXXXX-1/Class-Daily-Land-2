@@ -190,12 +190,19 @@ public static class UpdateSources
         return (block is null || string.IsNullOrWhiteSpace(block.DownloadUrl) ? null : block.DownloadUrl.Trim(), source);
     }
 
-    /// <summary>URL 加 <c>?t=&lt;unix&gt;</c>，让 CDN 当成全新请求。</summary>
+    /// <summary>
+    /// URL 加 <c>?t=&lt;毫秒&gt;</c>，让 CDN / 代理把每一次都当成全新请求。
+    /// </summary>
+    /// <remarks>
+    /// ★ 用毫秒而不是秒：同一秒内连点两次「检查更新」原来会拼出**同一个 URL**，
+    ///   缓存层（Gitee 的 CDN、校园网/公司的缓存代理）就有机会把上一次的响应再吐一遍。
+    /// 本进程不缓存 version.json（没有落盘、也没有内存复用），这里只为压住链路上的缓存。
+    /// </remarks>
     static string WithCacheBuster(string url)
     {
         if (string.IsNullOrWhiteSpace(url)) return url;
         var separator = url.Contains('?') ? '&' : '?';
-        return $"{url}{separator}t={DateTimeOffset.UtcNow.ToUnixTimeSeconds()}";
+        return $"{url}{separator}t={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}";
     }
 
     /// <summary>从 URL 猜一个源名字，用于提示语。</summary>

@@ -36,6 +36,12 @@ public partial class WeatherArt : UserControl
 
     readonly List<Storyboard> _playing = new();
 
+    /// <summary>
+    /// 天气动画的取样帧率。图形只有 32px，30fps 与 60fps 肉眼无差，
+    /// 但出帧数直接减半 —— 这是天气页挂十几个动画时不卡的关键。
+    /// </summary>
+    const int AnimatedFrameRate = 30;
+
     /// <summary>天气种类，取值见 <see cref="WeatherArtKinds"/>。认不出的按「阴」画。</summary>
     public string Kind
     {
@@ -105,6 +111,13 @@ public partial class WeatherArt : UserControl
         //   不带前缀时 Resources[key] 恒为 null —— 分组照切、图标照画，唯独动画一个都不起
         //   （表现就是"图标是静态的"，很难一眼看出是查表失败）。
         if (Resources["sb." + key] is not Storyboard sb) return;
+
+        // ★ 常驻动画一律按 30fps 采样。
+        //   这些图形是 32px 的小图标（云飘、雨落、光照），眼睛分辨不出 30/60 的差别，
+        //   但每一个实例都会让所在窗口按刷新率不停出帧 —— 主窗、副岛、天气页预览
+        //   同时挂十几个时，60fps 全在拿来做"看不出变化"的重绘。
+        //   DesiredFrameRate 只降低动画时钟的取样频率，循环周期与观感不变。
+        Timeline.SetDesiredFrameRate(sb, AnimatedFrameRate);
 
         sb.Begin(this, true);
         _playing.Add(sb);

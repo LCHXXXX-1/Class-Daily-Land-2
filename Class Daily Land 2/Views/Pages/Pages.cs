@@ -794,12 +794,12 @@ public partial class HomeworkPage : UserControl
 
     /// <summary>
     /// 往 schedule.json 里写入 4 节测试课（每节 10 秒上课 + 10 秒课间），并生成对应的作业：
-    ///   课程名故意重名（自习、自习、数学自习、自习），引擎会编号成
-    ///   自习(1)、自习(2)、数学自习、自习(3)；
+    ///   课程名故意重名（自习、自习、数学自习、自习），引擎**不再编号**（用户不要括号后缀），
+    ///   展示出来就是四个原名；
     ///   第 1/2/3/4 节下课分别有 2/3/5/5 个科目交；
     ///   **同一科目的多条作业错开到不同节次**（语文 3 条分别在第 1/2/3 节下课交），
     ///   用来观察"同一板块里一条到点了、另一条还没到"会不会打架；
-    ///   行尾显示「时间 + 这节课的名字」（如「10:00:10 自习(1)」）。
+    ///   行尾显示「时间 + 这节课的名字」（如「10:00:10 自习」）。
     ///
     /// ★ 全部通过写文件完成：灵动岛照常读 schedule.json 自己算，不是代码里塞一个假状态。
     /// 原始 schedule.json 已整份备份，测试结束时 <see cref="ScheduleManager.ImportJson"/> 原样恢复。
@@ -808,7 +808,7 @@ public partial class HomeworkPage : UserControl
     {
         // 4 节测试课：每节 10 秒上课 + 10 秒课间
         string[] raw = { "自习", "自习", "数学自习", "自习" };
-        var display = ScheduleEngine.DecorateDuplicates(raw);
+        var display = ScheduleEngine.CleanNames(raw);
 
         // (科目, 作业内容, 第几节下课交)
         var plan = new (string Subject, string Content, int Period)[]

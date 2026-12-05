@@ -267,18 +267,35 @@ public sealed class Logger
         {
             var proc = System.Diagnostics.Process.GetCurrentProcess();
             var elevated = false;
+            var restricted = false;
             try
             {
                 using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
                 var principal = new System.Security.Principal.WindowsPrincipal(identity);
                 elevated = principal.IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+                // S-1-5-12 = NT AUTHORITY\RESTRICTED：某些启动器（沙箱 / "以管理员身份运行"包装工具）
+                // 会给进程套受限令牌，用户 SID 被摘掉、只剩 RESTRICTED。这种令牌里 HKCU 写入、
+                // 给 shell 送托盘图标（Shell_NotifyIcon）、注册通知身份全都会被系统拒 ——
+                // 表现就是"托盘没图标 / 没通知"，而且代码怎么改都没用。这一条直接写进日志，
+                // 下次看一眼就知道该换启动方式。
+                try
+                {
+                    foreach (var g in identity.Groups)
+                    {
+                        if (g.Value == "S-1-5-12") { restricted = true; break; }
+                    }
+                }
+                catch { /* 拿不到组列表就当不是受限 */ }
             }
             catch { /* 查不到就当非提权 */ }
 
             Write("INFO", $"[环境] 版本 {DisplayVersion} · 进程 {proc.Id} · 线程 {proc.Threads.Count}");
             Write("INFO", $"[环境] 系统 {Environment.OSVersion} · {(Environment.Is64BitProcess ? "x64" : "x86")} · " +
                            $".NET {Environment.Version} · 处理器 {Environment.ProcessorCount} 核");
-            Write("INFO", $"[环境] 用户 {Environment.UserName} · 提权 {elevated} · 中文界面 {System.Globalization.CultureInfo.CurrentUICulture.Name}");
+            Write("INFO", $"[环境] 用户 {Environment.UserName} · 提权 {elevated} · 受限令牌 {restricted} · 中文界面 {System.Globalization.CultureInfo.CurrentUICulture.Name}");
+            if (restricted)
+                Write("WARN", "[环境] 进程跑在受限令牌下：托盘图标 / 系统通知 / 部分 HKCU 写入会被系统拒绝，" +
+                              "请用普通方式（资源管理器双击或安装版快捷方式）启动");
             Write("INFO", $"[环境] 程序目录 {AppContext.BaseDirectory}");
             Write("INFO", $"[环境] 数据目录 {DataRoot}（存在 {Directory.Exists(DataRoot)}）");
             Write("INFO", $"[环境] 工作集 {proc.WorkingSet64 / 1048576.0:0.0} MB · 启动于 {proc.StartTime:yyyy-MM-dd HH:mm:ss}");

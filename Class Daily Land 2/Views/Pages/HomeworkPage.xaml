@@ -25,11 +25,6 @@
                 <fl:FluentToggle IsChecked="{Binding HomeworkShowDate, Mode=TwoWay}"
                                  Label="作业条目显示日期" />
             </fl:SettingRow>
-            <fl:SettingRow Title="提交时间到点提醒"
-                           Hint="到点时弹一条系统通知；关掉只是不弹，作业区照样会把它顶到第一行">
-                <fl:FluentToggle IsChecked="{Binding HomeworkNotifyEnabled, Mode=TwoWay}"
-                                 Label="到点提醒" />
-            </fl:SettingRow>
         </fl:SettingGroup>
 
         <fl:SettingGroup Title="历史记录" Icon="{StaticResource Icon.Clock}" TileColor="#FF8764B8"

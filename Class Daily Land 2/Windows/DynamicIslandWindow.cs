@@ -65,7 +65,7 @@ public sealed partial class DynamicIslandWindow : Window
 
     const double MarqueeSpeed = 32;    // px/s
     const double MarqueeGap = 40;      // 首尾间隔
-    const double MarqueeRestSec = 0.9; // 每轮回起点前停 0.9s
+    const double MarqueeWrapSec = 0.0005; // 回绕那一帧的零长度占位（不是停顿）
     const double SheenCycleMs = 1400;
     const double BarInset = 1;
     /// <summary>文案切换时长：倒计时每秒变一次，太快（140ms）看着就是"硬跳"，
@@ -135,6 +135,7 @@ public sealed partial class DynamicIslandWindow : Window
     double _tgtW = MiniW, _tgtH = CapsuleH, _tgtX, _tgtY;
     double _lastRatio = -1;          // 圆环进度，变了才重算弧
     bool _marqueeOn;
+    double _marqueeSpan;             // 当前这一轮的位移量（文字宽 + 间隔），用来续相位
     bool _fillPending;               // 刚进倒计时：蓝条要做一次长出动画
 
     public event Action? Clicked;
@@ -344,7 +345,12 @@ public sealed partial class DynamicIslandWindow : Window
     // ————————————————————— 状态机 —————————————————————
     void SetState(IslandState next)
     {
-        EnsureSmoothTimer();   // 幂等：逐帧回调只挂一次（Hidden 时 SmoothTick 自己早退）
+        // 逐帧回调只在"真的有东西要逐帧推进"时挂（紧凑态 / 倒计时）：
+        // Hidden（缩到屏幕外）、Mini（只剩一个点）、Alert（静态提醒条）里
+        // SmoothTick 本来第一行就早退，挂着等于让这个 topmost 小窗白白跟着出帧。
+        // 幂等：已经在挂的不会重复订阅；关掉时立刻退订。
+        if (next is IslandState.Compact or IslandState.Countdown) EnsureSmoothTimer();
+        else StopSmoothTimer();
 
         if (next == _state) { AnimateTo(GeometryFor(_state)); return; }
         _state = next;
@@ -594,6 +600,8 @@ public sealed partial class DynamicIslandWindow : Window
         var slideOut = new KeySpline(0.16, 0.84, 0.28, 1);
         var slideIn = new KeySpline(0.12, 0.82, 0.24, 1);
 
+        // 旧文案对齐到跑马灯当前的位置再上移淡出，否则它会在最左边跟新文案错开一截
+        TextPrevShift.X = _marqueeOn ? MarqueeShift.X : 0;
         TextPrevShift.BeginAnimation(TranslateTransform.YProperty,
             new DoubleAnimation(0, -h, dur) { EasingFunction = Anim.Ease() });
 
@@ -607,7 +615,8 @@ public sealed partial class DynamicIslandWindow : Window
 
         MarqueeShift.BeginAnimation(TranslateTransform.YProperty,
             new DoubleAnimation(h, 0, dur) { EasingFunction = Anim.Ease() });
-        MarqueeShift.BeginAnimation(TranslateTransform.XProperty, null);
+        // 这里原来会顺手把 X 上的跑马灯动画清掉（= 字幕瞬间弹回最左边）。
+        // 竖向推入和横向滚动是两个属性，互不干扰，X 交给 RefreshMarquee 管。
 
         var curFade = new DoubleAnimationUsingKeyFrames();
         curFade.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
@@ -618,7 +627,7 @@ public sealed partial class DynamicIslandWindow : Window
         TextCur.BeginAnimation(OpacityProperty, curFade);
     }
 
-    /// <summary>文字比可视区宽时开跑马灯：滚一整段 + 停 0.9s，无限循环。</summary>
+    /// <summary>文字比可视区宽时开跑马灯：首尾两份衔接、匀速无限滚。</summary>
     /// <summary>跑马灯重排的防抖（窗口几何动画期间 SizeChanged 每帧都来）。</summary>
     DispatcherTimer? _marqueeDebounce;
 
@@ -653,17 +662,42 @@ public sealed partial class DynamicIslandWindow : Window
         }
 
         var span = w + MarqueeGap;
+        // 宽度没变就别重排：SetText / SizeChanged / 状态刷新都会走到这里，
+        // 每来一次就重建动画 = 每秒把字幕拽回最左边一次（就是"不连贯"的来源）。
+        if (_marqueeOn && Math.Abs(span - _marqueeSpan) < 0.5) return;
+
+        // 宽度变了（字数/数字位数变化）：从当前这个横向位置接着滚，别从 0 重滚
+        StartMarquee(span, _marqueeOn ? MarqueeShift.X : 0);
+    }
+
+    /// <summary>
+    /// 起一轮横向滚动：匀速滚一整段后瞬间回绕（在 -span 处看到的正是第二份的开头，
+    /// 和 0 处完全重合，所以回绕本身看不见），中间不停顿。
+    /// <paramref name="fromX"/> = 这次接上时的横向位移（接着上一次的位置滚）。
+    /// </summary>
+    void StartMarquee(double span, double fromX)
+    {
         var runSec = span / MarqueeSpeed;
+        // 相位按「离终点还有多远」折算：起点 -span*p、回绕时刻 (1-p)*runSec，
+        // 两段的斜率都正好是 MarqueeSpeed（否则每轮接缝处会"顿"一下）。
+        var p = Math.Clamp(-fromX / span, 0, 0.999);
+        var startX = -span * p;
+        var wrapAt = (1 - p) * runSec;
+
         var anim = new DoubleAnimationUsingKeyFrames { RepeatBehavior = RepeatBehavior.Forever };
-        anim.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        anim.KeyFrames.Add(new LinearDoubleKeyFrame(startX, KeyTime.FromTimeSpan(TimeSpan.Zero)));
         anim.KeyFrames.Add(new LinearDoubleKeyFrame(-span,
-            KeyTime.FromTimeSpan(TimeSpan.FromSeconds(runSec))));
-        anim.KeyFrames.Add(new DiscreteDoubleKeyFrame(-span,
-            KeyTime.FromTimeSpan(TimeSpan.FromSeconds(runSec + MarqueeRestSec))));
+            KeyTime.FromTimeSpan(TimeSpan.FromSeconds(wrapAt))));
         anim.KeyFrames.Add(new DiscreteDoubleKeyFrame(0,
-            KeyTime.FromTimeSpan(TimeSpan.FromSeconds(runSec + MarqueeRestSec + 0.001))));
+            KeyTime.FromTimeSpan(TimeSpan.FromSeconds(wrapAt + MarqueeWrapSec))));
+        // 回绕后从 0 滚回 startX，凑满一轮：下一轮又从 startX 起，首尾数值相同
+        if (wrapAt + MarqueeWrapSec < runSec)
+            anim.KeyFrames.Add(new LinearDoubleKeyFrame(startX,
+                KeyTime.FromTimeSpan(TimeSpan.FromSeconds(runSec))));
+
         MarqueeShift.BeginAnimation(TranslateTransform.XProperty, anim);
         _marqueeOn = true;
+        _marqueeSpan = span;
         // 只有跑马灯真的在滚时才显示第二份；否则它会以 +40px 的间距露出头来
         TextCur2.Visibility = Visibility.Visible;
     }
@@ -674,6 +708,7 @@ public sealed partial class DynamicIslandWindow : Window
         MarqueeShift.BeginAnimation(TranslateTransform.XProperty, null);
         MarqueeShift.X = 0;
         _marqueeOn = false;
+        _marqueeSpan = 0;
         TextCur2.Visibility = Visibility.Collapsed;
     }
 
@@ -907,6 +942,17 @@ public sealed partial class DynamicIslandWindow : Window
     }
 
     /// <summary>
+    /// 停掉逐帧回调。只有"这一秒没有任何东西需要逐帧推进"时才调（隐藏 / 缩成点 / 提醒条）：
+    /// 那时 <see cref="SmoothTick"/> 本来就是空转，挂着回调却会让窗口跟着每一帧出图。
+    /// </summary>
+    void StopSmoothTimer()
+    {
+        if (!_frameHooked) return;
+        _frameHooked = false;
+        CompositionTarget.Rendering -= OnRenderingFrame;
+    }
+
+    /// <summary>
     /// 逐帧回调必须用**具名方法**订阅：lambda 无法退订，而 CompositionTarget.Rendering
     /// 是静态事件，不退订会一直持有本窗口（连同整棵可视树），窗口关不掉。
     /// </summary>
@@ -915,11 +961,7 @@ public sealed partial class DynamicIslandWindow : Window
     /// <summary>关窗时退订逐帧回调，别让静态事件把窗口钉住。</summary>
     protected override void OnClosed(EventArgs e)
     {
-        if (_frameHooked)
-        {
-            CompositionTarget.Rendering -= OnRenderingFrame;
-            _frameHooked = false;
-        }
+        StopSmoothTimer();
         base.OnClosed(e);
     }
     void SmoothTick()

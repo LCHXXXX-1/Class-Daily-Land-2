@@ -176,11 +176,26 @@ public sealed partial class SubIslandWindow : Window
             ? Math.Clamp(MeasureContentWidth(), MinExpandedW, MaxExpandedW)
             : CollapsedW;
         var x = Math.Min(mainRight + Gap, work.Right - w - 2);
+
+        // ★ 目标没变就直接返回：本方法每秒被 Tick 调一次，原来每次都 BeginAnim，
+        //   等于每秒给窗口重启 3 条 220ms 动画 —— 位置一动没动，这个 topmost 小窗
+        //   却永远停在"正在动画"里（持续出帧 + 亚像素抖动）。
+        //   首次定位（_positioned 为 false）必须照常走，否则窗口会停在初始的 Left=0。
+        if (_positioned &&
+            Math.Abs(w - _tgtW) < 0.5 &&
+            Math.Abs(x - _tgtX) < 0.5 &&
+            Math.Abs(mainTop - _tgtY) < 0.5)
+            return;
+
+        _positioned = true;
         _tgtW = w;
         _tgtX = x;
         _tgtY = mainTop;
         BeginAnim();
     }
+
+    /// <summary>是否已经按真实内容摆过一次位置（首次定位不能因为"目标等于默认值"被跳过）。</summary>
+    bool _positioned;
 
     /// <summary>FormattedText 只用来量宽（不绘制），保持与原版一致的计算方式。</summary>
     FormattedText? BuildText(string text)

@@ -41,12 +41,23 @@
 
     <PropertyGroup>
       <_ShaderTool>@(_ShaderToolProj->'%(RootDir)%(Directory)bin\$(Configuration)\net10.0-windows\LiquidGlass.ShaderCompiler.dll')</_ShaderTool>
+      <_ShaderToolExe>@(_ShaderToolProj->'%(RootDir)%(Directory)bin\$(Configuration)\net10.0-windows\LiquidGlass.ShaderCompiler.exe')</_ShaderToolExe>
+      <!--
+        ★ 优先用编译器自己的 apphost（.exe），不要依赖 PATH 里的 dotnet：
+        Exec 是交给 cmd 跑的，这台机器 PATH 里没有 dotnet，
+        `dotnet xxx.dll` 直接以 9009（找不到命令）失败 —— 表现是
+        Rendering.Wpf 一个 dll 都产不出来 → Controls 的 Generic.xaml 找不到它（MC1000）
+        → 主工程再 CS0006，报错点全跑到下游去，看不出真正原因。
+        apphost 缺了（比如关掉 UseAppHost）再退回 dotnet。
+      -->
+      <_ShaderToolCmd Condition="Exists('$(_ShaderToolExe)')">"$(_ShaderToolExe)"</_ShaderToolCmd>
+      <_ShaderToolCmd Condition="'$(_ShaderToolCmd)' == ''">dotnet "$(_ShaderTool)"</_ShaderToolCmd>
     </PropertyGroup>
 
     <MakeDir Directories="$(_ShaderOut)" />
 
     <Message Importance="high" Text="[LiquidGlass] 预编译 HLSL → ps_2_0 ..." />
-    <Exec Command='dotnet "$(_ShaderTool)" "$(_ShaderSrc)" "$(_ShaderOut)"'
+    <Exec Command='$(_ShaderToolCmd) "$(_ShaderSrc)" "$(_ShaderOut)"'
           ContinueOnError="false" />
 
     <ItemGroup>

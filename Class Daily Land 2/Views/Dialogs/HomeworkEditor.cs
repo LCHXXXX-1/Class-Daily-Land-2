@@ -116,7 +116,7 @@ public sealed class HomeworkEditor : UserControl
 
         var tip = new TextBlock
         {
-            Text = "拖动卡片标题可以给科目换顺序；每条作业的「提交时间」决定它在作业区是顶到第一行还是沉到最底下。",
+            Text = "拖动卡片标题可以给科目换顺序；「提交时间」只是截止标注，作业区按原顺序显示，不再自动置顶 / 沉底。",
             FontSize = 11.5,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(2, 0, 2, 10),

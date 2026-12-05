@@ -20,6 +20,7 @@ public sealed class UpdateContractTests
     [InlineData("1.1.0-beta.1", 1, 1, 0, true)]
     [InlineData("1.1.0+3f2a1b", 1, 1, 0, false)]
     [InlineData("1.1.0-beta.1+build", 1, 1, 0, true)]
+    [InlineData("1.8.8.1", 1, 8, 8, false)]          // 第四段修订号（发版实际在用的格式）
     public void SemVer_Parse_Common(string text, int major, int minor, int patch, bool preRelease)
     {
         Assert.True(SemVer.TryParse(text, out var v));
@@ -34,7 +35,7 @@ public sealed class UpdateContractTests
     [InlineData("")]
     [InlineData("   ")]
     [InlineData("abc")]
-    [InlineData("1.0.0.0")]
+    [InlineData("1.2.3.4.5")]
     [InlineData("1..2")]
     [InlineData("1.0.0-")]
     [InlineData("1.0.0-..")]
@@ -51,6 +52,9 @@ public sealed class UpdateContractTests
     [InlineData("1.0.0-beta", "1.0.0-beta.1")]   // 段数少的更小
     [InlineData("1.0.0-alpha", "1.0.0-beta")]    // 字母序
     [InlineData("1.0.0-beta.1", "1.0.0-beta.2")]
+    [InlineData("1.8.8", "1.8.8.1")]             // 第四段：热修大于本体
+    [InlineData("1.8.8.1", "1.8.8.2")]
+    [InlineData("1.8.8.1-beta", "1.8.8.1")]      // 第四段也要遵守"预发布 < 正式版"
     public void SemVer_Compare_Less(string a, string b)
     {
         Assert.True(SemVer.TryParse(a, out var av));

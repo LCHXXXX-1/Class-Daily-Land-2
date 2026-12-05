@@ -48,6 +48,64 @@ public static class GpuAccel
         Logger.Current?.Info($"[GPU] 渲染层：{desc}（RenderMode=Default）");
     }
 
+    /// <summary>
+    /// 按需开启慢帧探针（诊断用）。默认关闭：
+    /// 它挂在 <see cref="CompositionTarget.Rendering"/> 上，只要订阅着就会参与每一帧的合成节奏，
+    /// 正常使用时这笔开销没人受益。
+    /// </summary>
+    /// <param name="developerMode">设置里的开发者选项；打开时才挂。</param>
+    /// <remarks>另外可用环境变量 <c>CDL_FRAME_PROBE=1</c> 强制打开（不改设置也能抓现场）。</remarks>
+    public static void EnableFrameProbe(bool developerMode)
+    {
+        var forced = string.Equals(Environment.GetEnvironmentVariable("CDL_FRAME_PROBE"), "1",
+            StringComparison.Ordinal);
+        if (!developerMode && !forced)
+        {
+            Logger.Current?.Trace("[帧] 慢帧探针未开启（开发者选项关闭，可设 CDL_FRAME_PROBE=1 强制打开）");
+            return;
+        }
+
+        StartFrameProbe();
+        Logger.Current?.Info("[帧] 慢帧探针已开启：" + (forced ? "环境变量" : "开发者选项"));
+    }
+
+    // ————————————————————— 慢帧探针 —————————————————————
+
+    static bool _frameProbeOn;
+    static long _frameLastTick;
+    static long _frameLastGap;
+    static long _frameLastWarn;
+
+    /// <summary>
+    /// 记一条"连续出帧期间的长帧"（80~600ms）。卡顿只能靠这个定位，
+    /// 光看代码猜不出来。
+    /// </summary>
+    /// <remarks>
+    /// WPF 空闲时根本没有帧，间隔是秒级；只有动画 / 滚动 / 重排期间才有连续帧，
+    /// 那时候突然出现 80ms 以上的间隔就是真掉帧。用 80~600ms 这个区间同时滤掉
+    /// "空闲后第一帧"（间隔通常 &gt;1s）和正常的 16ms 帧。每 2 秒最多一条，不刷屏。
+    /// </remarks>
+    public static void StartFrameProbe()
+    {
+        if (_frameProbeOn) return;
+        _frameProbeOn = true;
+
+        CompositionTarget.Rendering += (_, _) =>
+        {
+            var now = Environment.TickCount64;
+            var gap = _frameLastTick == 0 ? 0 : now - _frameLastTick;
+            var prev = _frameLastGap;
+            _frameLastTick = now;
+            _frameLastGap = gap;
+
+            if (gap is <= 80 or >= 600) return;
+            if (now - _frameLastWarn < 2000) return;
+            _frameLastWarn = now;
+
+            Logger.Current?.Warn($"[帧] 掉帧 {gap}ms（连续出帧中，上一帧 {prev}ms）");
+        };
+    }
+
     /// <summary>当前渲染层描述（诊断 / 关于页显示用）。</summary>
     public static string Describe()
     {

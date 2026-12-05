@@ -210,7 +210,18 @@ public static class HomeworkDue
         return slot;
     }
 
-    /// <summary>列表里那行小字（空串 = 不显示）。</summary>
+    /// <summary>
+    /// 这条的「纯文字提交时间」（编辑作业窗手填、没解析成时刻）原文，存 due_label。
+    /// 显示位置是**分组标题的括号**（「历史（不交）」这种），不占行尾小字。
+    /// </summary>
+    public static string DueNote(HomeworkItem item)
+    {
+        if (!string.Equals((item.DueKind ?? "").Trim(), HomeworkDueKinds.Custom, StringComparison.OrdinalIgnoreCase))
+            return "";
+        return (item.DueLabel ?? "").Trim();
+    }
+
+    /// <summary>列表里那行小字（空串 = 不显示）。文字提交时间在分组标题里，这里不重复。</summary>
     public static string Hint(HomeworkItem item, DateTime now)
     {
         if (item is null) return "";
@@ -219,7 +230,7 @@ public static class HomeworkDue
         var due = item.DueTime;
         if (due is null) return "";
 
-        // 提交时刻一到就标「已过提交时间」（这段时间里它会被顶到最上面）
+        // 提交时刻一到就标「已过提交时间」（纯标注；按时段置顶 / 沉底已取消）
         if (now >= due.Value) return "已过提交时间";
 
         return due.Value.Date == now.Date
@@ -241,7 +252,7 @@ public static class HomeworkDue
         if (item.IsLate) return "（补交）";
 
         var due = item.DueTime;
-        if (due is null) return "";
+        if (due is null) return "";   // 文字提交时间挂在分组标题的括号里，行尾不重复
 
         var name = (item.DueName ?? "").Trim();
         string label;
@@ -250,8 +261,7 @@ public static class HomeworkDue
         else
             label = name.Length > 0 ? $"{due.Value:MM-dd} {name}" : $"{due.Value:MM-dd} 交";
 
-        // 提交时刻一到就挂「已过提交时间」。整块在这段时间里顶到最上面，
-        // 下一节课上课（DueEnd）之后沉到最底 —— 见 SlotOf。
+        // 提交时刻一到就挂「已过提交时间」。按时段置顶 / 沉底的排位已整体取消，这里只剩标注。
         return now >= due.Value ? $"（{label} · 已过提交时间）" : $"（{label}）";
     }
 

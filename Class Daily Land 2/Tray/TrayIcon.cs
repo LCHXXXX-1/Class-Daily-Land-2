@@ -36,7 +36,8 @@ public sealed class TrayIcon : IDisposable
     {
         _log = log;
         // 自己 new 的 Icon 句柄：NotifyIcon 不负责释放它，Dispose 里要自己收（否则每次运行漏一个 GDI 句柄）
-        _trayIcon = LoadIcon();
+        _trayIcon = LoadIcon(out var iconNote);
+        log?.Info($"[托盘] 图标：{iconNote}");
 
         _notify = new WinForms.NotifyIcon
         {
@@ -192,21 +193,27 @@ public sealed class TrayIcon : IDisposable
     /// <summary>托盘图标（自己创建的才需要释放；SystemIcons.Application 是共享实例，不能 Dispose）。</summary>
     Icon? _trayIcon;
 
-    static Icon LoadIcon()
+    /// <summary>
+    /// 托盘图标：**直接用手里的 icon.ico 原样**（连它的白色卡片底一起用），
+    /// 只固定取 32px 帧 —— 不带尺寸时 GDI+ 会挑中 256 的 PNG 帧，托盘会画成空白。
+    /// </summary>
+    static Icon LoadIcon(out string note)
     {
         try
         {
             var path = System.IO.Path.Combine(AppContext.BaseDirectory, "icon.ico");
             if (System.IO.File.Exists(path))
             {
-                // 显式要小尺寸：托盘只有 16~32px。不带尺寸时 GDI+ 自己挑帧，挑中 256 的 PNG 帧
-                // 托盘就可能整个空白（"没有托盘图标"的病根：图标注册了，但画不出来）。
-                // 现在 icon.ico 自带 16/24/32/48 的 BMP 帧 + 256 PNG 帧，32 在 100%/200% 缩放下都清晰。
+                note = "icon.ico 32px（原样）";
                 try { return new Icon(path, 32, 32); }
-                catch { return new Icon(path); }
+                catch { note = "icon.ico（原样，未指定尺寸）"; return new Icon(path); }
             }
+            note = "系统默认图标（找不到 icon.ico）";
         }
-        catch { /* 回退系统图标 */ }
+        catch (Exception ex)
+        {
+            note = "系统默认图标（" + ex.GetType().Name + "）";
+        }
         return System.Drawing.SystemIcons.Application;
     }
 

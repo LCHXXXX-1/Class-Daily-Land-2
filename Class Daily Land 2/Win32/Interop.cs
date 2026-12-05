@@ -130,6 +130,22 @@ internal static class Interop
         public uint dwFlags;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct POINT { public int X; public int Y; }
+
+    /// <summary>WM_GETMINMAXINFO 的载荷：改 ptMaxSize / ptMaxPosition 就能决定"最大化"到底多大。</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    struct MINMAXINFO
+    {
+        public POINT ptReserved;
+        public POINT ptMaxSize;        // 最大化后的尺寸
+        public POINT ptMaxPosition;    // 最大化后的位置（相对显示器左上角）
+        public POINT ptMinTrackSize;
+        public POINT ptMaxTrackSize;
+    }
+
+    const int WM_GETMINMAXINFO = 0x0024;
+
     // ——— 显示器工作区（多显示器定位用） ———
 
     /// <summary>系统 DPI 缩放（物理像素 / WPF DIP），进程内取一次就缓存。</summary>
@@ -173,6 +189,47 @@ internal static class Interop
             return true;
         }
         catch { return false; }
+    }
+
+    /// <summary>
+    /// 无边框窗口「最大化」时只铺满工作区，不盖任务栏。需在 SourceInitialized 之后调用。
+    /// </summary>
+    /// <remarks>
+    /// 病根：<c>WindowStyle=None</c> 的窗口拿到的是"整块屏幕"的 WM_GETMINMAXINFO，
+    /// 最大化就一路铺到屏幕边缘、把任务栏压在下面（带边框的普通窗口由系统按工作区算，
+    /// 所以没这毛病）。这里挂消息钩子把 ptMaxSize / ptMaxPosition 换成当前显示器的
+    /// **工作区**（任务栏在左/右/上、多显示器、不同缩放都按窗口此刻所在那块屏算），
+    /// 并置 handled —— 否则 WPF 的 WindowChrome 会按整屏再覆盖回来。
+    /// </remarks>
+    public static void ClampMaximizedToWorkArea(Window window)
+    {
+        try
+        {
+            if (PresentationSource.FromVisual(window) is not HwndSource src) return;
+
+            src.AddHook((IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled) =>
+            {
+                if (msg != WM_GETMINMAXINFO) return IntPtr.Zero;
+
+                var hMon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                if (hMon == IntPtr.Zero) return IntPtr.Zero;
+                var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+                if (!GetMonitorInfo(hMon, ref mi)) return IntPtr.Zero;
+
+                // 这两个字段的单位是物理像素，坐标系原点是显示器左上角
+                var mmi = Marshal.PtrToStructure<MINMAXINFO>(lParam);
+                mmi.ptMaxPosition.X = mi.rcWork.Left - mi.rcMonitor.Left;
+                mmi.ptMaxPosition.Y = mi.rcWork.Top - mi.rcMonitor.Top;
+                mmi.ptMaxSize.X = mi.rcWork.Right - mi.rcWork.Left;
+                mmi.ptMaxSize.Y = mi.rcWork.Bottom - mi.rcWork.Top;
+                // ptMaxTrackSize 不动：手动拖大/跨屏还是老样子，这里只改"最大化"的结果
+                Marshal.StructureToPtr(mmi, lParam, true);
+
+                handled = true;
+                return IntPtr.Zero;
+            });
+        }
+        catch { /* 句柄还没建好就跳过（SourceInitialized 只来一次，正常情况下都能挂上） */ }
     }
 
     // ————————————————————— 扩展样式 —————————————————————

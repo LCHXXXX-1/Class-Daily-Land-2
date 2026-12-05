@@ -122,6 +122,13 @@ public sealed class UpdateService
 
             var channel = Channel;
             var local = AppVersion.Value;
+            if (!local.IsValid)
+            {
+                // 版本号写错（比如 1.8.8.1.2 这种第五段）时 SemVer 会给 default，
+                // 结果是比对基准变成 0.0.0、界面上显示"已是最新 0.0.0"。
+                // 不报错、只留一条日志 —— 否则这条线索只有靠读代码才找得到。
+                _log?.Invoke($"本机版本号无法解析：{AppVersion.Current}（VersionInfo.Version 写错了？）");
+            }
 
             // ── 程序本体 ──
             // forceOffer：重装场景。远端版本 ≤ 本机也照常给 offer —— 重装就是"同版本再装一遍"。
@@ -593,17 +600,17 @@ public sealed class UpdateService
     /// <summary>
     /// 重新安装最新版本：**不比较版本号**，把最新的包重新下载并替换一遍。
     /// 给"程序文件疑似损坏 / 更新到一半断了 / 想要干净文件"的自救用 —— 正常升级别走这里。
-    /// 手里没有 offer 时会先检查一次；两个源都不可达就失败。
+    /// 每次都会重新拉一次 version.json（不复用上次检查留在内存里的结果）；两个源都不可达就失败。
     /// </summary>
     public async Task<UpdateLaunchResult> ReinstallLatestAsync(CancellationToken ct = default)
     {
-        var offer = Status.App;
-        if (offer is null)
-        {
-            _log?.Invoke("[重装] 手里没有版本信息，先检查一次（forceOffer：同版本也给 offer）");
-            var status = await CheckAsync(silent: false, ct: ct, forceOffer: true).ConfigureAwait(false);
-            offer = status.App;
-        }
+        // ★ 无条件重新拉 version.json。
+        //   原来这里先看 Status.App —— 那是**上一次检查时解析出来的** version.json，
+        //   可能已经是几小时前的（远端换了包 / 改了 sha256 / 撤了版本都不知道）。
+        //   重装本来就发生在"程序不对劲"的时候，绝不能再拿一份旧快照去装。
+        _log?.Invoke("[重装] 重新拉一次 version.json（forceOffer：同版本也给 offer，不复用上次结果）");
+        var status = await CheckAsync(silent: false, ct: ct, forceOffer: true).ConfigureAwait(false);
+        var offer = status.App;
 
         if (offer is null)
             return UpdateLaunchResult.Fail("没能获取最新版本信息（检查失败或更新源上没有可用的包），无法重装");

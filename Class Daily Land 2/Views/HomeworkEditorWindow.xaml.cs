@@ -1,10 +1,13 @@
+using ClassDailyLand2.App.Theme;
 using ClassDailyLand2.App.Views.Dialogs;
+using ClassDailyLand2.App.Win32;
 using ClassDailyLand2.Core;
 using ClassDailyLand2.Core.Managers;
 using ClassDailyLand2.Core.Models;
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 
 namespace ClassDailyLand2.App.Views;
 
@@ -30,11 +33,11 @@ public sealed class HomeworkRowView
     /// <summary>这条行对应的数据对象（与其它编辑器手里的是同一个实例）。</summary>
     public HomeworkItem Item { get; }
 
-    /// <summary>提交时间/排位的那行小字（"10:40 截止" / "补交 · 排最后" / 空）。</summary>
+    /// <summary>提交时间的那行小字（"10:40 截止" / "已过提交时间" / 空；文字提交时间在分组标题里）。</summary>
     public string Hint { get; }
 }
 
-/// <summary>一组「科目 (日期)」标题 + 组内条目（按原文件顺序切段，不重排）。</summary>
+/// <summary>一组「科目 (日期 / 文字提交时间)」标题 + 组内条目（按原文件顺序切段，不重排）。</summary>
 public sealed class HomeworkGroupView
 {
     public HomeworkGroupView(string title) => Title = title;
@@ -47,24 +50,32 @@ public sealed class HomeworkGroupView
 /// 独立的「编辑作业」窗口（对位截图）：顶部录入、中间按「科目+日期」分组、底部取消/确认。
 ///
 /// ★ 操作是**即时生效**的（Add/Update/RemoveAt 会立刻落盘，主窗与托盘提示同步刷新）。
-///   「取消」撤销的是**本窗口做过**的那些改动（见 <see cref="_undo"/>）——
+///   「确认」/ 标题栏 X / Alt+F4 都等于**保留改动关窗**；唯一会回滚的是「取消」按钮，
+///   撤销的也只是**本窗口做过**的那些（见 <see cref="_undo"/>）——
 ///   以前是拿打开时的快照整表回滚，会把设置中心作业页这期间改的东西一起冲掉。
 ///
 /// ★ 本窗口与设置中心的作业页可能同时开着：数据被别处改动时立刻重画列表
 ///   （<see cref="OnHomeworkChanged"/>），所有定位都按对象引用走，下标只用于显示。
 ///
-/// ★ 提交时间（1.7.30）：下拉框直接列今天有课的节次，以**那节课的下课**为提交时间；
-///   重名的课（下午三节都是数学）用「时间 + 名字」区分，不会选串。
-///   另外有「自定义时间」「补交」「不交」三个选项，前两个会先弹一次后果警告。
+/// ★ 提交时间（本版）：一个自由输入框 —— <c>10:40</c> = 今天、<c>2026-11-28 10:40</c> = 指定日子，
+///   认不出时间的整句（"晚自习交"）按**文字**存进 due_label；留空 = 不设，一律不拦保存。
+///   文字提交时间显示在分组标题的括号里（「历史（不交）」），不占行尾小字；
+///   「添加作业」后科目与提交时间不清空，方便同科目连录多条。
+///   节次下拉、补交、不交与「自定义时间」弹窗都已废弃；
+///   作业区也不再按提交时段置顶 / 沉底（<see cref="HomeworkDue.Hint"/> 只剩截止标注）。
+///
+/// ★ 外观照搬设置窗：无边框 + WindowChrome + 云母/亚克力背板（跟随 settings_mica /
+///   settings_acrylic 开关），列表是 NavGlass 玻璃卡。背板挂不上时自动退回不透明底色。
 /// </summary>
 public partial class HomeworkEditorWindow : Window
 {
     readonly HomeworkManager _hw;
     readonly HomeworkHistoryManager? _history;
-    readonly ScheduleManager? _schedule;
+    readonly SettingsManager? _settings;
 
     /// <summary>
-    /// 本窗口做过的逆操作（栈：最近的在最前），点「取消 / 直接关窗」时正序执行一遍。
+    /// 本窗口做过的逆操作（栈：最近的在最前），只有点「取消」才正序执行一遍；
+    /// X / Alt+F4 / 「确认」关窗时全部作废（改动保留）。
     /// 里面每个动作都先 <c>IndexOf(引用)</c> 再动手：找不到就跳过，
     /// 这样数据被别处改过之后也不会误伤。
     /// </summary>
@@ -73,119 +84,57 @@ public partial class HomeworkEditorWindow : Window
     /// <summary>正在「修改」的那条。**按对象引用跟踪**：下标会被别处的插删弄乱。</summary>
     HomeworkItem? _editingItem;
 
-    bool _committed;
+    /// <summary>点「取消」才置位：关窗时撤销本窗口改动。X / Alt+F4 / 「确认」都不置位 = 保留。</summary>
+    bool _discardOnClose;
 
     /// <summary>关窗收尾（撤销本窗口改动）进行中：这时候的 Changed 不用再刷 UI。</summary>
     bool _closing;
 
-    // 当前下拉框选中的提交时间状态
-    string _dueKind = HomeworkDueKinds.None;
-    DateTime? _due;
-    DateTime? _dueEnd;       // 提交时段结束 = 下一节上课；自定义文本没有
-    string _dueName = "";    // 这节课的展示名（自习(1)）
-    int _duePeriod = -1;     // 选的是第几节（0 起）；-1 = 自定义/补交/不交
-    string _dueLabel = "";
-
-    bool _suppressDueEvent;
+    bool _chromeRendered;
 
     public HomeworkEditorWindow(HomeworkManager homework, HomeworkHistoryManager? history = null,
-        ScheduleManager? schedule = null)
+        SettingsManager? settings = null)
     {
         InitializeComponent();
 
         _hw = homework ?? throw new ArgumentNullException(nameof(homework));
         _history = history;
-        _schedule = schedule;
+        _settings = settings;
 
         HistoryButton.IsEnabled = _history is not null;
 
         ContentInput.TextChanged += (_, _) => UpdateAddButtonState();
         UpdateAddButtonState();
-
-        _courseSignature = CourseSignature();
-        BuildDueOptions();
+        UpdateDueHint();
         Reload();
 
         Loaded += (_, _) =>
         {
             SubjectInput.Focus();
-            HookSchedule();
             HookHomework();
         };
         Closed += (_, _) =>
         {
-            UnhookSchedule();
             UnhookHomework();
+            ThemeService.Changed -= OnThemeChanged;
         };
 
-        // 窗口开着的时候可能去改了课表/跨了天：回来时把课程列表重新对一遍（选中项按状态恢复，不会跳）
-        Activated += (_, _) =>
+        // 液态玻璃背板（同设置窗）：SourceInitialized 挂一次；DWM 还没稳时首帧后补挂一次（幂等）
+        SourceInitialized += (_, _) =>
         {
-            var signature = CourseSignature();
-            if (string.Equals(signature, _courseSignature, StringComparison.Ordinal)) return;
-            _courseSignature = signature;
-            BuildDueOptions();
+            ApplyWindowChrome();
+            // 同设置窗：无边框窗口最大化只铺工作区，别把任务栏盖住
+            Interop.ClampMaximizedToWorkArea(this);
         };
-    }
-
-    string _courseSignature = "";
-
-    // ————————————————————— 课表变化时刷新提交时间 —————————————————————
-
-    bool _scheduleHooked;
-
-    void HookSchedule()
-    {
-        if (_schedule is null || _scheduleHooked) return;
-        _scheduleHooked = true;
-        _schedule.Changed += OnScheduleChanged;
-    }
-
-    void UnhookSchedule()
-    {
-        if (_schedule is null || !_scheduleHooked) return;
-        _scheduleHooked = false;
-        _schedule.Changed -= OnScheduleChanged;
-    }
-
-    void OnScheduleChanged(object? sender, EventArgs e)
-    {
-        if (!Dispatcher.CheckAccess())
+        ContentRendered += (_, _) =>
         {
-            Dispatcher.BeginInvoke(RefreshDueFromSchedule);
-            return;
-        }
-        RefreshDueFromSchedule();
-    }
-
-    /// <summary>当前正在选的那节课如果时间变了，输入框里的时间也跟着变。</summary>
-    void RefreshDueFromSchedule()
-    {
-        if (_schedule is not null && _dueKind == HomeworkDueKinds.Period && _duePeriod >= 0)
-        {
-            var date = _due?.Date ?? DateTime.Today;
-            var match = HomeworkDue.PeriodOptions(_schedule.Engine.DaySlots(date), date)
-                .FirstOrDefault(o => o.Index == _duePeriod);
-            if (match.Text is not null)
-            {
-                _due = match.Due;
-                _dueEnd = match.End;
-                _dueName = match.Name;
-                _dueLabel = match.Text;
-            }
-        }
-
-        BuildDueOptions();
-        Reload();
-    }
-
-    string CourseSignature()
-    {
-        var now = DateTime.Now;
-        var slots = _schedule?.Engine?.DaySlots(now);
-        if (slots is null) return now.ToString("yyyy-MM-dd");
-        return now.ToString("yyyy-MM-dd") + "|" +
-               string.Join(";", slots.Select(s => $"{s.Period.Name}@{s.Period.End}={s.Course}"));
+            if (_chromeRendered) return;
+            _chromeRendered = true;
+            ApplyWindowChrome();
+        };
+        StateChanged += (_, _) =>
+            MaxIcon.Text = WindowState == WindowState.Maximized ? "\uE923" : "\uE922";
+        ThemeService.Changed += OnThemeChanged;
     }
 
     // ————————————————————— 数据被别处改动时刷新 —————————————————————
@@ -258,7 +207,9 @@ public partial class HomeworkEditorWindow : Window
     static string GroupTitle(HomeworkItem item)
     {
         var subject = string.IsNullOrWhiteSpace(item.Subject) ? "未分类" : item.Subject.Trim();
+        // 括号里优先放日期备注；没有日期就放手填的文字提交时间（和主窗作业区一个写法）
         var date = (item.Date ?? "").Trim();
+        if (date.Length == 0) date = HomeworkDue.DueNote(item);
         return date.Length == 0 ? subject : $"{subject} ({date})";
     }
 
@@ -297,99 +248,75 @@ public partial class HomeworkEditorWindow : Window
     /// <summary>记一条逆操作：最新的排最前，取消时从头走一遍就是倒着撤销。</summary>
     void PushUndo(Action undo) => _undo.Insert(0, undo);
 
-    // ————————————————————— 提交时间下拉框 —————————————————————
+    // ————————————————————— 提交时间输入框 —————————————————————
 
-    /// <summary>重建下拉框：今天各节课 + 自定义 / 补交 / 不交，然后按当前状态回选。</summary>
-    void BuildDueOptions()
-    {
-        _suppressDueEvent = true;
-        try
-        {
-            DueBox.Items.Clear();
-            foreach (var option in HomeworkDueOptions.Build(_schedule?.Engine, DateTime.Now, _dueKind, _due, _dueEnd, _dueLabel))
-                DueBox.Items.Add(option);
+    void Due_TextChanged(object sender, TextChangedEventArgs e) => UpdateDueHint();
 
-            DueBox.SelectedItem = HomeworkDueOptions.Find(DueBox.Items.OfType<HomeworkDueOption>(), _dueKind, _due);
-        }
-        finally
-        {
-            _suppressDueEvent = false;
-        }
-
-        UpdateDueHint();
-    }
-
-    /// <summary>下拉框旁边那句"这条作业会排在哪"。</summary>
+    /// <summary>输入框旁的回显：认得出报「今天 10:40 提交」，认不出说明会按文字保存（都不拦保存）。</summary>
     void UpdateDueHint()
     {
-        if (DueHint is not null) DueHint.Text = HomeworkDueOptions.HintFor(_dueKind, _due, _dueEnd, DateTime.Now);
-    }
-
-    void Due_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_suppressDueEvent || DueBox.SelectedItem is not HomeworkDueOption option) return;
-
-        // 「自定义时间…」：先警告后果，再让用户填时间；取消就退回原来的选择
-        if (option.IsPicker)
+        var text = DueInput.Text.Trim();
+        if (text.Length == 0) { DueHint.Text = "留空 = 不设提交时间"; return; }
+        if (HomeworkDue.TryParse(text, out var due))
         {
-            if (!WarnCustomTime()) { BuildDueOptions(); return; }
-
-            if (!HomeworkDueDialogs.TryPickTime(this, _due, out var picked))
-            {
-                BuildDueOptions();
-                return;
-            }
-
-            _dueKind = HomeworkDueKinds.Custom;
-            _due = picked;
-            _dueEnd = null;   // 自定义文本没有"下一节上课"，不构成提交时段
-            _dueName = "";
-            _duePeriod = -1;
-            _dueLabel = $"自定义文本 · {HomeworkDue.Describe(picked, DateTime.Now)}";
-            BuildDueOptions();
+            DueHint.Text = HomeworkDue.Describe(due, DateTime.Now) + " 提交";
             return;
         }
-
-        if (option.Kind == HomeworkDueKinds.Late && !WarnLate())
-        {
-            BuildDueOptions();
-            return;
-        }
-
-        _dueKind = option.Kind;
-        _due = option.Due;
-        _dueEnd = option.WindowEnd;
-        _dueName = option.CourseName;
-        _duePeriod = option.PeriodIndex;
-        _dueLabel = option.Text;
-        UpdateDueHint();
+        DueHint.Text = "按文字提交时间保存（不解析成时刻、不提醒）";
     }
 
-    bool WarnCustomTime() => HomeworkDueOptions.WarnCustomTime(this);
-
-    bool WarnLate() => HomeworkDueOptions.WarnLate(this);
-
-    void ResetDue()
-    {
-        _dueKind = HomeworkDueKinds.None;
-        _due = null;
-        _dueEnd = null;
-        _dueName = "";
-        _duePeriod = -1;
-        _dueLabel = "";
-        BuildDueOptions();
-    }
-
+    /// <summary>编辑已有作业时把提交时间填回输入框（今天的只显示 HH:mm；纯文字回 due_label）。</summary>
     void LoadDue(HomeworkItem item)
     {
-        _dueKind = (item.DueKind ?? "").Trim();
-        _due = item.DueTime;
-        _dueEnd = item.DueEndTime;
-        _dueName = item.DueName ?? "";
-        _duePeriod = item.DuePeriod;
-        _dueLabel = item.DueLabel ?? "";
-        if (_dueKind.Length == 0) _dueKind = _due is null ? HomeworkDueKinds.None : HomeworkDueKinds.Custom;
-        BuildDueOptions();
+        var d = item.DueTime;
+        if (d is not null)
+        {
+            DueInput.Text = d.Value.Date == DateTime.Today ? d.Value.ToString("HH:mm") : HomeworkDue.ToText(d.Value);
+            return;
+        }
+        DueInput.Text = string.Equals((item.DueKind ?? "").Trim(), HomeworkDueKinds.Custom, StringComparison.OrdinalIgnoreCase)
+            ? (item.DueLabel ?? "").Trim()
+            : "";
+    }
+
+    // ————————————————————— 标题栏与液态玻璃背板 —————————————————————
+
+    void Min_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    void MaxToggle_Click(object sender, RoutedEventArgs e) =>
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+
+    /// <summary>标题栏 X = 「确认」：保留改动直接关窗；回滚只认「取消」按钮。</summary>
+    void TitleClose_Click(object sender, RoutedEventArgs e) => Close();
+
+    void OnThemeChanged()
+    {
+        if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(ApplyWindowChrome); return; }
+        ApplyWindowChrome();
+    }
+
+    /// <summary>
+    /// 挂背板（设置窗同一套判断）：亚克力开关优先，其次云母；都失败回不透明底色。
+    /// 背板生效时窗口与标题栏透明，输入框换成同组半透明笔刷，玻璃卡靠 NavGlass 资源本身透光。
+    /// </summary>
+    void ApplyWindowChrome()
+    {
+        WindowBackdrop kind;
+        if (_settings is not null && _settings.Bool("settings_acrylic"))
+            kind = Interop.ApplyBlur(this, ThemeService.IsDark);
+        else
+            kind = Interop.ApplyBackdrop(this, _settings?.Bool("settings_mica") ?? true, ThemeService.IsDark);
+
+        Background = kind == WindowBackdrop.None
+            ? (Brush)FindResource("SolidBackgroundFillColorBaseBrush")
+            : Brushes.Transparent;
+
+        if (kind == WindowBackdrop.Mica)
+            Resources["ControlFillColorDefaultBrush"] = FindResource("MicaControlFillBrush");
+        else if (kind == WindowBackdrop.Acrylic)
+            Resources["ControlFillColorDefaultBrush"] = FindResource("AcrylicControlFillBrush");
+        else
+            Resources.Remove("ControlFillColorDefaultBrush");
     }
 
     // ————————————————————— 添加 / 修改 —————————————————————
@@ -401,6 +328,10 @@ public partial class HomeworkEditorWindow : Window
 
         if (string.IsNullOrWhiteSpace(content)) return;
 
+        // 提交时间：认得出时刻就按时间存 due；认不出就整句按文字存 due_label；都放行
+        var dueNote = DueInput.Text.Trim();
+        DateTime? due = dueNote.Length > 0 && HomeworkDue.TryParse(dueNote, out var parsed) ? parsed : null;
+
         // 「修改」的目标按**对象引用**找（下标会被别处的插删弄乱）；找不到就当新增
         var editing = _editingItem is not null && _hw.Items.IndexOf(_editingItem) >= 0 ? _editingItem : null;
 
@@ -408,7 +339,7 @@ public partial class HomeworkEditorWindow : Window
         var previousFired = editing?.DueFired ?? "";
         var previousDue = editing?.Due ?? "";
 
-        var item = BuildItem(subject, content, previousDate, previousDue, previousFired);
+        var item = BuildItem(subject, content, due, dueNote, previousDate, previousDue, previousFired);
 
         if (editing is not null)
         {
@@ -434,42 +365,42 @@ public partial class HomeworkEditorWindow : Window
                 if (at >= 0) _hw.RemoveAt(at);
             });
 
+            // 只清内容：科目与提交时间原样留着 —— 同一科目连续录多条不用重复填
             ContentInput.Text = "";
             ContentInput.Focus();
         }
     }
 
     /// <summary>把当前输入拼成一条作业；提交时间变了就把「已触发」标记清掉。</summary>
-    HomeworkItem BuildItem(string subject, string content, string previousDate, string previousDue, string previousFired)
+    /// <param name="due">解析成功的提交时刻；null = 没解析出时间。</param>
+    /// <param name="dueNote">输入框原文：解析失败时按文字存 due_label，成功时忽略。</param>
+    static HomeworkItem BuildItem(string subject, string content, DateTime? due, string dueNote,
+        string previousDate, string previousDue, string previousFired)
     {
-        var dueText = _due is null ? "" : HomeworkDue.ToTextPrecise(_due.Value);
-        var endText = _dueEnd is null ? "" : HomeworkDue.ToTextPrecise(_dueEnd.Value);
+        var raw = (dueNote ?? "").Trim();
+        var dueText = due is null ? "" : HomeworkDue.ToTextPrecise(due.Value);
         var fired = string.Equals(dueText, previousDue ?? "", StringComparison.Ordinal)
             ? (previousFired ?? "")
             : "";
 
-        // 补交：没有具体提交时间，只标记"排最后"
-        if (_dueKind == HomeworkDueKinds.Late)
-        {
-            dueText = "";
-            endText = "";
-            _dueName = "";
-            _duePeriod = -1;
-            fired = "";
-        }
+        // 纯文字提交时间（"晚自习交" 这类）：due 留空保持时间语义，原文放 due_label
+        bool textOnly = due is null && raw.Length > 0;
 
         return new HomeworkItem
         {
             Subject = subject,
             Content = content,
-            // 日期备注：有提交时间就跟着走，没有就保留原来手填的
-            Date = _due is null ? (previousDate ?? "").Trim() : _due.Value.ToString("yyyy-MM-dd"),
+            // 日期备注：解析出时间就跟着走，没有就保留原来手填的
+            Date = due is null ? (previousDate ?? "").Trim() : due.Value.ToString("yyyy-MM-dd"),
             Due = dueText,
-            DueEnd = endText,
-            DueName = _dueName,
-            DuePeriod = _duePeriod,
-            DueKind = _dueKind,
-            DueLabel = _dueLabel,
+            // 手填时间不再构成"提交时段/节次联动"：这几项留空（补交、置顶排序已整体废弃）
+            DueEnd = "",
+            DueName = "",
+            DuePeriod = -1,
+            DueKind = due is null && raw.Length == 0 ? HomeworkDueKinds.None : HomeworkDueKinds.Custom,
+            DueLabel = due is not null ? $"手动 · {HomeworkDue.Describe(due.Value, DateTime.Now)}"
+                       : textOnly ? raw
+                       : "",
             DueFired = fired,
         };
     }
@@ -503,9 +434,12 @@ public partial class HomeworkEditorWindow : Window
         AddButton.Content = "添加作业";
         CancelEditButton.Visibility = Visibility.Collapsed;
 
-        if (clearInputs) ContentInput.Text = "";
+        if (clearInputs)
+        {
+            ContentInput.Text = "";
+            DueInput.Text = "";
+        }
 
-        ResetDue();
         UpdateAddButtonState();
     }
 
@@ -583,19 +517,19 @@ public partial class HomeworkEditorWindow : Window
 
     // ————————————————————— 确认 / 取消 —————————————————————
 
-    void Confirm_Click(object sender, RoutedEventArgs e)
+    void Confirm_Click(object sender, RoutedEventArgs e) => Close();
+
+    void Cancel_Click(object sender, RoutedEventArgs e)
     {
-        _committed = true;
+        _discardOnClose = true;   // 唯一会撤销改动的关闭入口
         Close();
     }
 
-    void Cancel_Click(object sender, RoutedEventArgs e) => Close();
-
     protected override void OnClosing(CancelEventArgs e)
     {
-        // 没点「确认」（点取消、按 X、Alt+F4 都算）：只撤销**本窗口做过**的那些改动。
-        // 以前是拿打开时的快照整表回滚，会把设置中心作业页这期间改的东西一起冲掉。
-        if (!_committed && _undo.Count > 0)
+        // 只有点「取消」才回滚本窗口的改动；标题栏 X、Alt+F4、「确认」都等于保存关窗。
+        // 撤销也只撤销**本窗口做过**的那些（见 _undo），别处（设置中心作业页）的改动不受影响。
+        if (_discardOnClose && _undo.Count > 0)
         {
             _closing = true;
             try

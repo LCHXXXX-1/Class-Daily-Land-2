@@ -106,6 +106,16 @@ public partial class App : Application
                 // 但也不能只写日志就完事：用户看到的会是"点了没反应"，所以统一弹一次报错窗
                 // （窗口里能导出日志 —— 那比让他截个图有用得多）。
                 de.Handled = true;
+
+                // ★ 收尾阶段（系统关机 / 注销 / 退出中）：窗口、托盘、岛都在被拆，
+                //   残余调度异常是预期陪葬 —— 只留日志，绝不弹报错窗、绝不拉报信进程
+                //   （"正常关机会报错"报的就是这里弹在关机界面上的窗）。
+                if (Controller?.IsEnding == true)
+                {
+                    WriteCrashLog(de.Exception);
+                    return;
+                }
+
                 Views.Dialogs.ErrorReportWindow.Report("未处理异常", de.Exception.Message, de.Exception);
             };
 
