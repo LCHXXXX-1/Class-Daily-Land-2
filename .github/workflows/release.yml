@@ -100,6 +100,7 @@ jobs:
           Remove-Item 'out/LiquidGlass.ShaderCompiler.exe' -ErrorAction SilentlyContinue
 
           # 注入更新器与卸载器：公开仓库不含这两个工程的源码，统一从 tools Release 取固定附件
+          New-Item -ItemType Directory -Force -Path extras | Out-Null
           gh release download tools --pattern 'package-extras.zip' --dir extras --clobber
           if ($LASTEXITCODE -ne 0) { throw '缺少 tools Release 的 package-extras.zip（更新器/卸载器打包）' }
           Expand-Archive 'extras/package-extras.zip' -DestinationPath out -Force
