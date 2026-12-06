@@ -1,0 +1,212 @@
+name: release
+
+# 由 update 分支上的 release.json 触发：把 "build" 改成 true 并提交，就会自动
+#   1. 从 master 取源码、按 VersionInfo.cs 的版本号编译打包
+#   2. 建/更新 GitHub Release（同名附件覆盖）
+#   3. 把 update 分支的 version.json 指向新包（自动更新源）
+#   4. 若配置了 GITEE_TOKEN：同步上传到 Gitee Release 并更新 Gitee 的 version.json
+#   5. 最后把 release.json 的 build 改回 false
+#
+# release.json 可带 notes 数组，作为发布说明与 changelog。
+
+on:
+  push:
+    branches: [update]
+    paths:
+      - release.json
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: 取触发文件（update 分支）
+        uses: actions/checkout@v4
+        with:
+          ref: update
+          path: trigger
+
+      - name: 读开关
+        id: flag
+        shell: pwsh
+        working-directory: trigger
+        run: |
+          $json = Get-Content release.json -Raw | ConvertFrom-Json
+          if ($json.build -ne $true) {
+            Write-Host 'release.json 的 build 不是 true，跳过。'
+            "run=false" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          "run=true" >> $env:GITHUB_OUTPUT
+          $notes = @($json.notes | Where-Object { $_ -and $_.Trim() })
+          if ($notes.Count -gt 0) {
+            $notes | Set-Content notes.txt -Encoding utf8
+            Write-Host ("发布说明 " + $notes.Count + " 条")
+          }
+
+      - name: 取主程序源码（master）
+        if: steps.flag.outputs.run == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: master
+          path: src
+
+      - name: 安装 .NET
+        if: steps.flag.outputs.run == 'true'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: 读版本号
+        if: steps.flag.outputs.run == 'true'
+        id: ver
+        shell: pwsh
+        working-directory: src
+        run: |
+          $text = Get-Content 'Class Daily Land 2/Updates/VersionInfo.cs' -Raw
+          $m = [regex]::Match($text, 'Version\s*=\s*"([0-9]+(?:\.[0-9]+)+)"')
+          if (-not $m.Success) { throw 'VersionInfo.cs 里没找到 Version 常量' }
+          "version=$($m.Groups[1].Value)" >> $env:GITHUB_OUTPUT
+          Write-Host ("版本 " + $m.Groups[1].Value)
+
+      - name: 编译并打包
+        if: steps.flag.outputs.run == 'true'
+        id: pack
+        shell: pwsh
+        working-directory: src
+        run: |
+          dotnet publish 'Class Daily Land 2/Class Daily Land 2.csproj' -c Release -r win-x64 --self-contained false -o out
+          if ($LASTEXITCODE -ne 0) { throw 'dotnet publish 失败' }
+
+          Get-ChildItem out -Recurse -Include *.pdb, *.xml -File | Remove-Item -Force
+          Remove-Item 'out/LiquidGlass.ShaderCompiler.exe' -ErrorAction SilentlyContinue
+
+          $zip = "Class-Daily-Land-2-${{ steps.ver.outputs.version }}.zip"
+          Compress-Archive -Path (Join-Path out '*') -DestinationPath $zip -CompressionLevel Optimal
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  $zip" | Set-Content SHA256SUMS.txt -Encoding ascii
+          "zip=$zip" >> $env:GITHUB_OUTPUT
+          "sha=$hash" >> $env:GITHUB_OUTPUT
+          Write-Host ("包 " + $zip + " / " + $hash)
+
+      - name: 建或更新 GitHub Release
+        if: steps.flag.outputs.run == 'true'
+        shell: pwsh
+        working-directory: src
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "v${{ steps.ver.outputs.version }}"
+          $zip = "${{ steps.pack.outputs.zip }}"
+          $notesFile = 'release-notes.md'
+          if (Test-Path '../trigger/notes.txt') {
+            Copy-Item '../trigger/notes.txt' $notesFile
+          } else {
+            "自动打包 ${{ steps.ver.outputs.version }}" | Set-Content $notesFile -Encoding utf8
+          }
+
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release $tag 已存在，覆盖附件"
+            gh release upload $tag $zip SHA256SUMS.txt --clobber
+          } else {
+            gh release create $tag $zip SHA256SUMS.txt --title "${{ steps.ver.outputs.version }}" --notes-file $notesFile
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'gh release 失败' }
+
+      - name: 更新 GitHub 更新源 version.json
+        if: steps.flag.outputs.run == 'true'
+        shell: pwsh
+        working-directory: trigger
+        run: |
+          $version = "${{ steps.ver.outputs.version }}"
+          $url = "https://github.com/${{ github.repository }}/releases/download/v$version/${{ steps.pack.outputs.zip }}"
+
+          $doc = Get-Content version.json -Raw | ConvertFrom-Json
+          $doc.stable.version = $version
+          $doc.stable.release_date = (Get-Date).ToString('yyyy-MM-dd')
+          $doc.stable.download_url = $url
+          $doc.stable.sha256 = "${{ steps.pack.outputs.sha }}"
+          $doc.stable.is_mandatory = $false
+          if (Test-Path notes.txt) {
+            $doc.stable.changelog = @(Get-Content notes.txt)
+          }
+          $doc | ConvertTo-Json -Depth 8 | Set-Content version.json -Encoding utf8
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add version.json
+          git commit -m "release: $version 更新源 [skip ci]"
+          git push
+          Write-Host 'GitHub 更新源已指向 ' + $version
+
+      - name: 同步 Gitee（可选，需 secrets.GITEE_TOKEN）
+        if: steps.flag.outputs.run == 'true'
+        shell: pwsh
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+        run: |
+          if (-not $env:GITEE_TOKEN) {
+            Write-Host '未配置 GITEE_TOKEN，跳过 Gitee 同步。'
+            exit 0
+          }
+          $repo = 'lchxxxx/class-daily-land-2'
+          $api = "https://gitee.com/api/v5/repos/$repo"
+          $token = $env:GITEE_TOKEN
+          $version = "${{ steps.ver.outputs.version }}"
+          $zipPath = Join-Path 'src' "${{ steps.pack.outputs.zip }}"
+
+          # 1) 挂到已有的 Release（优先 tag=Version，没有就用第一个）
+          $releases = Invoke-RestMethod "$api/releases?access_token=$token"
+          $rel = $releases | Where-Object { $_.tag_name -eq 'Version' } | Select-Object -First 1
+          if (-not $rel) { $rel = $releases | Select-Object -First 1 }
+          if (-not $rel) { throw 'Gitee 上没有可用的 Release' }
+
+          $form = @{ file = Get-Item $zipPath }
+          $asset = Invoke-RestMethod -Method Post -Form $form -Uri "$api/releases/$($rel.id)/attach_files?access_token=$token"
+          Write-Host ('Gitee 附件：' + $asset.browser_download_url)
+
+          # 2) 改 Gitee update 分支的 version.json
+          $meta = Invoke-RestMethod "$api/contents/version.json?ref=update&access_token=$token"
+          $doc = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($meta.content)) | ConvertFrom-Json
+          $doc.stable.version = $version
+          $doc.stable.release_date = (Get-Date).ToString('yyyy-MM-dd')
+          $doc.stable.download_url = $asset.browser_download_url
+          $doc.stable.sha256 = "${{ steps.pack.outputs.sha }}"
+          $doc.stable.is_mandatory = $false
+          if (Test-Path 'trigger/notes.txt') {
+            $doc.stable.changelog = @(Get-Content 'trigger/notes.txt')
+          }
+
+          $body = @{
+            access_token = $token
+            content      = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($doc | ConvertTo-Json -Depth 8)))
+            sha          = $meta.sha
+            message      = "release: $version 更新源"
+            branch       = 'update'
+          } | ConvertTo-Json
+
+          Invoke-RestMethod -Method Put -Uri "$api/contents/version.json" -ContentType 'application/json' -Body $body
+          Write-Host 'Gitee 更新源已指向 ' + $version
+
+      - name: 开关改回 false
+        if: always() && steps.flag.outputs.run == 'true'
+        shell: pwsh
+        working-directory: trigger
+        run: |
+          git pull --rebase --quiet
+          $json = Get-Content release.json -Raw | ConvertFrom-Json
+          $json.build = $false
+          $json | ConvertTo-Json -Depth 6 | Set-Content release.json -Encoding utf8
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add release.json
+          git commit -m "chore: 打包结束，build 置回 false [skip ci]"
+          if ($LASTEXITCODE -eq 0) { git push }
