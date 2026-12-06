@@ -135,9 +135,10 @@ jobs:
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
             Write-Host "Release $tag 已存在，覆盖附件"
+            gh release edit $tag --title "Class Daily Land 2 ${{ steps.ver.outputs.version }}"
             gh release upload $tag $zip SHA256SUMS.txt --clobber
           } else {
-            gh release create $tag $zip SHA256SUMS.txt --title "${{ steps.ver.outputs.version }}" --notes-file $notesFile
+            gh release create $tag $zip SHA256SUMS.txt --title "Class Daily Land 2 ${{ steps.ver.outputs.version }}" --notes-file $notesFile
           }
           if ($LASTEXITCODE -ne 0) { throw 'gh release 失败' }
 
