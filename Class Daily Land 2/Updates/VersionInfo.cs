@@ -8,7 +8,7 @@
 /// </summary>
 public static class VersionInfo
 {
-    public const string Version = "1.9.6";
+    public const string Version = "1.9.7";
 
     /// <summary>主更新源（version.json）。</summary>
     public const string VersionUrl =
