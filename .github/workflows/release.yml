@@ -90,12 +90,22 @@ jobs:
         id: pack
         shell: pwsh
         working-directory: src
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           dotnet publish 'Class Daily Land 2/Class Daily Land 2.csproj' -c Release -r win-x64 --self-contained false -o out
           if ($LASTEXITCODE -ne 0) { throw 'dotnet publish 失败' }
 
           Get-ChildItem out -Recurse -Include *.pdb, *.xml -File | Remove-Item -Force
           Remove-Item 'out/LiquidGlass.ShaderCompiler.exe' -ErrorAction SilentlyContinue
+
+          # 注入更新器与卸载器：公开仓库不含这两个工程的源码，统一从 tools Release 取固定附件
+          gh release download tools --pattern 'package-extras.zip' --dir extras --clobber
+          if ($LASTEXITCODE -ne 0) { throw '缺少 tools Release 的 package-extras.zip（更新器/卸载器打包）' }
+          Expand-Archive 'extras/package-extras.zip' -DestinationPath out -Force
+          if (-not (Test-Path 'out/Update/Updater.exe')) { throw '注入后仍缺 Update/Updater.exe' }
+          if (-not (Test-Path 'out/ClassDailyLand2.Uninstaller.exe')) { throw '注入后仍缺卸载器' }
+          Write-Host '已注入更新器与卸载器'
 
           $zip = "Class-Daily-Land-2-${{ steps.ver.outputs.version }}.zip"
           Compress-Archive -Path (Join-Path out '*') -DestinationPath $zip -CompressionLevel Optimal
