@@ -116,7 +116,7 @@
 
             <Button Content="通用" Tag="&#xE713;" ToolTip="主窗口、作业滚动与启动行为"
                     CommandParameter="general" Click="OnCardClick" />
-            <Button Content="灵动岛" Tag="&#xE7F4;" ToolTip="屏幕顶部的提醒条与副岛"
+            <Button Content="灵动岛" Tag="&#xE7F4;" ToolTip="屏幕顶部的灵动岛：小部件、防挡与手势"
                     CommandParameter="island" Click="OnCardClick" />
             <Button Content="媒体" Tag="&#xE8D6;" ToolTip="把正在播放的音乐显示到灵动岛上"
                     CommandParameter="media" Click="OnCardClick" />

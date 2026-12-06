@@ -12,14 +12,30 @@ namespace ClassDailyLand2.Core.Tests;
 /// 所以不能拿"info 有没有内容"判断该不该显示 —— 旧实现在暂停后永远收不起来。
 /// 判定必须看"最后一次真正在播放的时刻"。
 /// </summary>
-public sealed class AudioServiceTests
+public sealed class AudioServiceTests : IDisposable
 {
-    static AudioService MakeService()
+    /// <summary>本测试实例造过的临时目录：Dispose 时一并删掉。</summary>
+    readonly List<string> _roots = new();
+
+    AudioService MakeService()
     {
-        // 临时目录：AudioService 会往 Root\integrations\audio 放封面
+        // 临时目录：AudioService 会往 Root\integrations\audio 放封面。
+        // ★ 必须登记并在 Dispose 里删：以前每个用例留一个空目录，几十次测试跑下来
+        //   %TEMP% 里会堆几十个 cdl-audio-*（实测 53 个），排查真问题时会淹掉视线。
         var root = Path.Combine(Path.GetTempPath(), "cdl-audio-" + Guid.NewGuid().ToString("N"));
+        _roots.Add(root);
         var paths = DataPaths.CreateAt(root);
         return new AudioService(paths, new Logger(paths) { Enabled = false });
+    }
+
+    public void Dispose()
+    {
+        foreach (var root in _roots)
+        {
+            try { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+            catch { /* 临时目录删不掉不影响测试结论 */ }
+        }
+        _roots.Clear();
     }
 
     /// <summary>把"最后一次在播放"的时刻往前拨，模拟时间流逝（不改真实时钟，测试才跑得快）。</summary>

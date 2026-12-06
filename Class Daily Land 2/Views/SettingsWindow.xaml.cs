@@ -111,9 +111,13 @@ public partial class SettingsWindow : Window
             {
                 new NavEntry(AppSettings.PageAppearance, "个性化", "\uE790", () => new AppearancePage()),
             }),
-            new("grp-features", "功能", "\uE7F4", false, new[]
+            // 灵动岛独立成大项（v4）：长条岛 + 小部件 + 防挡，内容多，不再挤在「功能」里
+            new("grp-island", "灵动岛", "\uE7F4", false, new[]
             {
                 new NavEntry(AppSettings.PageIsland, "灵动岛", "\uE7F4", () => new IslandPage()),
+            }),
+            new("grp-features", "功能", "\uE713", false, new[]
+            {
                 new NavEntry(AppSettings.PageMedia, "媒体", "\uE8D6", () => new MediaPage()),
                 new NavEntry(AppSettings.PageWeather, "天气", "\uE706", () => new WeatherPage()),
                 new NavEntry(AppSettings.PageDisaster, "灾害预警", "\uE730", () => new DisasterPage()),
@@ -172,10 +176,8 @@ public partial class SettingsWindow : Window
         // 两块选中玻璃（侧栏 NavLens / 子页 SubLens）滑动时，折射层必须跟着重抓背景，
         // 否则玻璃里映的是上一格位置的背景。TranslateTransform.Changed 每个动画帧都会触发，
         // 所以走节流版 RefreshLens（50ms 一次），落定那一帧由 StopSpring 补齐。
-        // ★ 只刷"动过的那一块"：两块的位移是各自独立的弹簧，侧栏滑动时子页那块没动，
-        //   一并重抓等于每帧白做一轮「RTB 渲染 + GPU 折射 + 像素回读」。
-        LensShift.Changed += (_, _) => RefreshLens(nav: true, sub: false);
-        SubLensShift.Changed += (_, _) => RefreshLens(nav: false, sub: true);
+        LensShift.Changed += (_, _) => RefreshLens();
+        SubLensShift.Changed += (_, _) => RefreshLens();
 
         // 首帧内容画完后让两块 D3D 玻璃重新抓一次背景：启动早期抓到的还是空页面，
         // 玻璃会映出一片底色（看起来像实心块）。
@@ -251,6 +253,10 @@ public partial class SettingsWindow : Window
         Closed += (_, _) =>
         {
             _transitionScrollBarTimer?.Stop();
+            _subNavGlideTimer?.Stop();
+            // 弹簧动画如果正跑到一半被关窗，帧回调还挂在静态事件上：这里必须收，
+            // 否则一次"看着胶囊滑动时顺手关窗"就留下一个已关闭窗口在每帧被回调。
+            StopSpring();
             ThemeService.Changed -= OnThemeChanged;
             Vm.PropertyChanged -= OnVmChanged;
             Vm.Detach();
@@ -277,7 +283,7 @@ public partial class SettingsWindow : Window
 
     // ————————————————————— 窗口外观（云母 / 圆角） —————————————————————
 
-    void OnThemeChanged() => ScheduleWindowChrome();
+    void OnThemeChanged() => ApplyWindowChrome();
 
     void OnVmChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
@@ -285,35 +291,11 @@ public partial class SettingsWindow : Window
             or nameof(SettingsViewModel.ThemeMode)
             or nameof(SettingsViewModel.SettingsBackground) or nameof(SettingsViewModel.SettingsBackgroundColor)
             or nameof(SettingsViewModel.SettingsBackgroundImage))
-            ScheduleWindowChrome();
+            ApplyWindowChrome();
 
         if (e.PropertyName is nameof(SettingsViewModel.LiquidGlass)
             or nameof(SettingsViewModel.GpuDx12))
             ApplyGlassOptions();
-    }
-
-    bool _chromePending;
-
-    /// <summary>
-    /// 把「重挂窗口外观」合并到本帧渲染前做一次。
-    /// </summary>
-    /// <remarks>
-    /// ★ 一次用户动作往往会连着触发好几个属性：切材质时 SettingsBackground 与 SettingsMica
-    ///   各发一次通知，改背景色还会再带上一次。而 ApplyWindowChrome 很贵：
-    ///   DWM 背板调用 + 一整套 Resources 重写（整窗 DynamicResource 重解析）+
-    ///   **两块 D3D 玻璃各一次「RTB 渲染 + GPU 折射 + 像素回读」**。
-    ///   合并到一帧只做一次，落在这个帧渲染之前，肉眼完全看不出延迟。
-    /// </remarks>
-    void ScheduleWindowChrome()
-    {
-        if (_chromePending) return;
-        _chromePending = true;
-        Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(() =>
-        {
-            _chromePending = false;
-            if (!IsLoaded) return;      // 窗口已经关了：别再碰 HWND 和资源
-            ApplyWindowChrome();
-        }));
     }
 
     void ApplyGlassOptions()
@@ -387,13 +369,13 @@ public partial class SettingsWindow : Window
         CompositionTarget.Rendering -= OnSpringFrame;
         // 弹簧停了：把节流期间被跳过的最后一帧补上 —— 静止时的位置必须精确，
         // 否则玻璃会停在离胶囊 1~2px 的旧位置上。
-        if (_navLensPending || _subLensPending) RefreshLens(force: true);
+        if (_lensPending) RefreshLens(force: true);
     }
 
     // ————————————————————— 玻璃重采样（节流） —————————————————————
 
-    long _navLensTick, _subLensTick;
-    bool _navLensPending, _subLensPending;
+    long _lensTick;
+    bool _lensPending;
 
     /// <summary>
     /// 让两块 D3D 玻璃按当前几何重抓背景（<paramref name="force"/> = 立刻做）。
@@ -405,37 +387,17 @@ public partial class SettingsWindow : Window
     /// 这里压到 ~20fps（50ms 一次），被跳过的最后一帧在 <see cref="StopSpring"/> 里补。
     /// 折射内容在快速移动中本来就看不清，滞后 50ms 无感 —— 与 LiquidGlass 自己的
     /// <c>RefreshThrottled</c> 是同一套取舍。
-    /// <para>★ 两块各自计时、只刷被指定的一块：弹簧是独立的，没动的那块内容没变，
-    /// 重抓一次纯属浪费（一次回读 ≈ 一次同步等 GPU）。</para>
     /// </remarks>
-    void RefreshLens(bool force = false, bool nav = true, bool sub = true)
+    void RefreshLens(bool force = false)
     {
         var now = Environment.TickCount64;
         // 只在弹簧动画进行中节流；没有动画时（SyncMarker 直接落位）必须立刻刷新，
         // 否则被记住的这一次没人来补，玻璃会停在旧位置。
-        var throttled = !force && _springActive;
-
-        if (nav)
-        {
-            if (throttled && now - _navLensTick < 50) _navLensPending = true;
-            else
-            {
-                _navLensTick = now;
-                _navLensPending = false;
-                NavLensGlass.Refresh();
-            }
-        }
-
-        if (sub)
-        {
-            if (throttled && now - _subLensTick < 50) _subLensPending = true;
-            else
-            {
-                _subLensTick = now;
-                _subLensPending = false;
-                SubLensGlass.Refresh();
-            }
-        }
+        if (!force && _springActive && now - _lensTick < 50) { _lensPending = true; return; }
+        _lensTick = now;
+        _lensPending = false;
+        NavLensGlass.Refresh();
+        SubLensGlass.Refresh();
     }
 
     /// <summary>
@@ -662,35 +624,19 @@ public partial class SettingsWindow : Window
             //   这里只压 12% 白，卡片也减半，让底下的壁纸模糊能透出来。
             //   卡片顶边那条 72% 白的高光在亚克力上会变成明显的白边，直接撤掉。
             ContentPane.Background = (Brush)FindResource("AcrylicLayerBrush");
-            SetRes("CardBackgroundFillColorDefaultBrush", FindResource("AcrylicCardBrush"));
-            SetRes("ControlFillColorDefaultBrush", FindResource("AcrylicControlFillBrush"));
-            SetRes("ControlFillColorHoverBrush", FindResource("AcrylicControlHoverBrush"));
-            SetRes("HairlineHighlightBrush", Brushes.Transparent);
+            Resources["CardBackgroundFillColorDefaultBrush"] = FindResource("AcrylicCardBrush");
+            Resources["ControlFillColorDefaultBrush"] = FindResource("AcrylicControlFillBrush");
+            Resources["ControlFillColorHoverBrush"] = FindResource("AcrylicControlHoverBrush");
+            Resources["HairlineHighlightBrush"] = Brushes.Transparent;
         }
         else
         {
             ContentPane.Background = (Brush)FindResource("MicaLayerBrush");
-            SetRes("CardBackgroundFillColorDefaultBrush", FindResource("MicaCardBackgroundBrush"));
-            SetRes("ControlFillColorDefaultBrush", FindResource("MicaControlFillBrush"));
-            SetRes("ControlFillColorHoverBrush", FindResource("MicaControlHoverBrush"));
+            Resources["CardBackgroundFillColorDefaultBrush"] = FindResource("MicaCardBackgroundBrush");
+            Resources["ControlFillColorDefaultBrush"] = FindResource("MicaControlFillBrush");
+            Resources["ControlFillColorHoverBrush"] = FindResource("MicaControlHoverBrush");
         }
-        SetRes("SolidBackgroundFillColorQuarternaryBrush", FindResource("MicaDialogBrush"));
-    }
-
-    /// <summary>
-    /// 写窗口级资源，但值没变就不写。
-    /// </summary>
-    /// <remarks>
-    /// ★ 每次往 <c>Resources</c> 里赋值都会让整窗的 <c>DynamicResource</c> 重新解析一遍
-    /// （设置窗有几百个元素）。切换材质 / 改背景色时这四五个键会连着写好几次，
-    /// 其中大部分值和上一次完全一样 —— 换来的是一次肉眼看不出、但确实存在的整窗重解析。
-    /// </remarks>
-    void SetRes(string key, object? value)
-    {
-        var current = Resources.Contains(key) ? Resources[key] : null;
-        if (ReferenceEquals(current, value)) return;
-        if (value is null) Resources.Remove(key);
-        else Resources[key] = value;
+        Resources["SolidBackgroundFillColorQuarternaryBrush"] = FindResource("MicaDialogBrush");
     }
 
     /// <summary>纯色背景：解析失败就退回主题底色（填错色值也不至于看到黑窗口）。</summary>
@@ -709,20 +655,37 @@ public partial class SettingsWindow : Window
         }
     }
 
+    /// <summary>
+    /// 背景图缓存：键 = 路径 + 文件写入时间 + 解码宽度。
+    /// <para>为什么必须有它：<c>ApplyWindowChrome</c> 在"材质 / 主题 / 背景色 / 背景图"任一设置变化时
+    /// 都会重跑（含拖颜色滑块的每一拍）。每跑一次就重新解码一张壁纸，而一张 4K 图按 Pbgra32
+    /// 解出来是 33MB —— 不缓存的话内存会一阵一阵地飙，GC 也跟着抖。</para>
+    /// </summary>
+    static (string Key, Brush Brush)? _imageBrushCache;
+
     /// <summary>图片背景：铺满窗口（保持比例裁切）。</summary>
     static Brush BuildImageBrush(string path)
     {
         try
         {
+            // 按屏幕宽解码：窗口最宽也就一屏，再高的分辨率只是白占内存
+            var targetW = (int)Math.Clamp(SystemParameters.PrimaryScreenWidth, 960, 2560);
+            var stamp = File.GetLastWriteTimeUtc(path).Ticks;
+            var key = $"{path}|{stamp}|{targetW}";
+            if (_imageBrushCache is { } cached && string.Equals(cached.Key, key, StringComparison.Ordinal))
+                return cached.Brush;
+
             var bitmap = new BitmapImage();
             bitmap.BeginInit();
             bitmap.CacheOption = BitmapCacheOption.OnLoad;    // 读进内存，不锁文件
+            bitmap.DecodePixelWidth = targetW;               // ★ 不解这一行 = 每次 33MB
             bitmap.UriSource = new Uri(path, UriKind.Absolute);
             bitmap.EndInit();
             bitmap.Freeze();
 
             var brush = new ImageBrush(bitmap) { Stretch = Stretch.UniformToFill };
             brush.Freeze();
+            _imageBrushCache = (key, brush);
             return brush;
         }
         catch
@@ -1138,7 +1101,7 @@ public partial class SettingsWindow : Window
             if (_selectedNav is not null) _selectedNav.IsChecked = true;
             SyncSubNavSelection(_currentSubId);
             Toast(InfoBarSeverity.Information, "测试进行中",
-                "测试结束或点「中断测试」后才能切换页面。");
+                "测试结束后或点击「中断测试」后才能切换页面。");
             return;
         }
 

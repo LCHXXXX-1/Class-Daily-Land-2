@@ -26,6 +26,7 @@ internal static class Interop
 
     public static readonly IntPtr HWND_TOPMOST = new(-1);
     public static readonly IntPtr HWND_NOTOPMOST = new(-2);
+    public static readonly IntPtr HWND_BOTTOM = new(1);
 
     public const uint SWP_NOSIZE = 0x0001;
     public const uint SWP_NOMOVE = 0x0002;
@@ -36,6 +37,7 @@ internal static class Interop
     const int GWL_EXSTYLE = -20;
     const int WS_EX_DLGMODALFRAME = 0x0001;
     const int WS_EX_NOPARENTNOTIFY = 0x0004;
+    const int WS_EX_TOPMOST = 0x0008;
     const int WS_EX_TRANSPARENT = 0x0020;
     const int WS_EX_TOOLWINDOW = 0x0080;
     const int WS_EX_WINDOWEDGE = 0x0100;
@@ -62,7 +64,16 @@ internal static class Interop
     [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
     [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
     [DllImport("user32.dll", SetLastError = true)] static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT lpPoint);
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vKey);
+    [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hWnd);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
+    [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")]
+    static extern int DwmGetWindowAttributeInt(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+    delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextLength(IntPtr hWnd);
     const int SPI_GETDESKWALLPAPER = 0x0014;
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -284,7 +295,160 @@ internal static class Interop
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
 
+    /// <summary>沉到所有窗口最底下（岛被标题栏重叠时的"让位"）。</summary>
+    public static void SendToBottom(Window window)
+    {
+        var hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd == IntPtr.Zero) return;
+        SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+
+    /// <summary>
+    /// 把岛排到某个窗口的下一层：只让这一个窗口压住岛，别的窗口照旧在岛下面。
+    /// 用于"标题栏压到灵动岛"的让位 —— 比沉到整个桌面最底层更准确，
+    /// 不会因为后面还开着一个最大化窗口就把岛藏到它后面去。
+    /// </summary>
+    public static void PlaceBelow(Window window, IntPtr below)
+    {
+        var hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd == IntPtr.Zero || below == IntPtr.Zero || hwnd == below) return;
+        SetWindowPos(hwnd, below, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+
+    /// <summary>点击穿透（WS_EX_TRANSPARENT）：岛渐隐期间让它挡住的地方能被点到。</summary>
+    public static void SetClickThrough(Window window, bool on)
+    {
+        var hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd == IntPtr.Zero) return;
+        var style = GetExStyle(hwnd).ToInt64();
+        style = on ? style | WS_EX_TRANSPARENT : style & ~WS_EX_TRANSPARENT;
+        SetExStyle(hwnd, new IntPtr(style));
+    }
+
+    /// <summary>鼠标屏幕坐标（物理像素）。</summary>
+    public static bool TryGetCursorPos(out int x, out int y)
+    {
+        var ok = GetCursorPos(out var p);
+        x = p.X; y = p.Y;
+        return ok;
+    }
+
+    /// <summary>鼠标左键当前是否按住（拖窗口 / 拖文件的判定）。</summary>
+    public static bool IsLeftButtonDown() => (GetAsyncKeyState(0x01) & 0x8000) != 0;
+
+    /// <summary>
+    /// 前台窗口信息（防挡用）：可见、非最小化、不是桌面、不是本进程的窗口才算数。
+    /// <paramref name="maximized"/> 区分最大化（岛要缩回紧凑）与普通窗口（标题栏重叠才沉底）。
+    /// 矩形取 DWM 扩展边框（不含不可见边框），物理像素。
+    /// </summary>
+    public static bool TryGetForegroundNormalWindow(out RECT rect, out bool maximized)
+    {
+        return TryGetForegroundNormalWindow(out rect, out maximized, out _);
+    }
+
+    /// <summary>同上，额外带回前台窗口句柄（沉底时要精确排在它下面，而不是沉到整个桌面底部）。</summary>
+    public static bool TryGetForegroundNormalWindow(out RECT rect, out bool maximized, out IntPtr hwnd)
+    {
+        rect = default; maximized = false; hwnd = IntPtr.Zero;
+        var fg = GetForegroundWindow();
+        if (fg == IntPtr.Zero || fg == GetShellWindow()) return false;
+        if (!IsWindowVisible(fg) || IsIconic(fg)) return false;
+        GetWindowThreadProcessId(fg, out var pid);
+        if (pid == (uint)Environment.ProcessId) return false;
+        maximized = IsZoomed(fg);
+        rect = ForegroundRect(fg) ?? default;
+        if (rect.Right <= rect.Left || rect.Bottom <= rect.Top) return false;
+        hwnd = fg;
+        return true;
+    }
+
     // ————————————————————— 前台窗口检测 —————————————————————
+    /// <summary>
+    /// 找出 z 序最靠前、且"标题栏横带"与岛相交的普通窗口。**与谁持有焦点无关**：
+    /// 沉底要一直沉在那扇窗下面，不能焦点一挪开就弹回来，所以这里枚举所有顶层窗口。
+    /// 过滤掉：桌面/托盘等无标题窗口、最小化、最大化、本进程、cloaked（虚拟桌面里的隐藏窗）、
+    /// 太小的浮层、以及铺满整块显示器的全屏窗口（那类交给全屏隐藏逻辑）。
+    /// </summary>
+    public static bool TryFindTitleBarOverlap(RECT island, int titleBarPx, out IntPtr hwnd)
+        => TryFindTitleBarOverlap(island, titleBarPx, out hwnd, out _);
+
+    /// <summary>
+    /// 同上，另外给出**这一轮为什么没沉**的简短说明（<paramref name="why"/>）。
+    /// 判沉底要连过五道闸（可见/非最小化/非最大化/有标题/非 cloaked/非小窗/非全屏 + 标题栏带相交），
+    /// 任一道不过就是"不沉"，而现象上全都是"标题栏压在岛上面，岛却纹丝不动"——
+    /// 光看屏幕分不出是哪一条，所以这里把被拒原因带出去给 IslandGuard 记一行日志。
+    /// 注意：<c>IsZoomed</c> 的判定被挪到相交测试之后，命中结果与原来完全一致，
+    /// 只是这样才能区分"压根没窗压着"和"压着的窗被最大化规则踢掉了"。
+    /// </summary>
+    public static bool TryFindTitleBarOverlap(RECT island, int titleBarPx, out IntPtr hwnd, out string why)
+    {
+        IntPtr found = IntPtr.Zero;
+        int scanned = 0;          // 过了前置过滤、真的量过矩形的窗口数
+        bool zoomedHit = false;   // 有一扇最大化的窗正压着岛（被规则排除）
+        bool fullHit = false;     // 有一扇铺满整屏的窗正压着岛（交给全屏隐藏逻辑）
+        bool tinyHit = false;     // 压着岛的是小浮层（输入法候选/提示条）
+        bool topmostHit = false;  // 命中窗口本身是 TOPMOST：排到它下面等于没沉
+
+        EnumWindows((h, _) =>
+        {
+            if (found != IntPtr.Zero) return false;       // 已经找到 z 序最靠前的那扇，收工
+            if (h == GetShellWindow()) return true;
+            // IsZoomed 挪到下面量完矩形、判完相交之后再排除，才能给出原因
+            if (!IsWindowVisible(h) || IsIconic(h)) return true;
+            GetWindowThreadProcessId(h, out var pid);
+            if (pid == (uint)Environment.ProcessId) return true;
+            if (GetWindowTextLength(h) <= 0) return true;
+            // DWMWA_CLOAKED = 14：UWP 挂起 / 别的虚拟桌面上的窗口虽然"可见"但实际没画出来
+            if (DwmGetWindowAttributeInt(h, 14, out int cloaked, sizeof(int)) == 0 && cloaked != 0) return true;
+
+            var rect = WindowRectOf(h);
+            scanned++;
+            var w = rect.Right - rect.Left;
+            var ht = rect.Bottom - rect.Top;
+            var titleBottom = rect.Top + titleBarPx;
+            var hits = rect.Left < island.Right && rect.Right > island.Left
+                    && rect.Top < island.Bottom && titleBottom > island.Top;
+
+            if (!hits) return true;                       // 标题栏带没压到岛，不参与判定
+
+            if (w < 80 || ht < 40) { tinyHit = true; return true; }   // 输入法候选、提示条之类的小窗
+            if (IsZoomed(h)) { zoomedHit = true; return true; }       // 最大化窗：走"缩回紧凑"那条路
+            if (TryMonitorRect(h, out var mon)
+                && rect.Left <= mon.Left + 2 && rect.Top <= mon.Top + 2
+                && rect.Right >= mon.Right - 2 && rect.Bottom >= mon.Bottom - 2)
+            { fullHit = true; return true; }              // 铺满整屏，交给全屏隐藏逻辑
+
+            // 命中。若对方自己就是 TOPMOST 窗口，把它当锚点等于把岛抬回置顶带 —— 沉不下去
+            var ex = GetExStyle(h);
+            topmostHit = (ex.ToInt64() & WS_EX_TOPMOST) != 0;
+
+            found = h;
+            return false;
+        }, IntPtr.Zero);
+
+        hwnd = found;
+        why = found != IntPtr.Zero
+            ? $"沉到 hwnd=0x{found.ToInt64():X}" + (topmostHit ? "（注意：对方是 TOPMOST 窗口，岛会被抬回置顶带）" : "")
+            : zoomedHit ? "压着岛的窗口处于最大化态，被 IsZoomed 规则排除（这条本应走「缩回紧凑」）"
+            : fullHit ? "压着岛的窗口铺满整块屏幕，按全屏规则排除"
+            : tinyHit ? "压着岛的是无标题/小浮层窗口，按尺寸规则排除"
+            : $"没有窗口的标题栏带与岛相交（岛矩形 L{island.Left},T{island.Top},R{island.Right},B{island.Bottom}；扫了 {scanned} 个候选）";
+        return found != IntPtr.Zero;
+    }
+
+    /// <summary>该窗口是否带 TOPMOST 扩展样式（沉底锚点用它判断"排下去有没有意义"）。</summary>
+    public static bool IsTopmostWindow(IntPtr h)
+    {
+        if (h == IntPtr.Zero) return false;
+        try { return (GetExStyle(h).ToInt64() & WS_EX_TOPMOST) != 0; }
+        catch { return false; }
+    }
+
+    static RECT WindowRectOf(IntPtr hwnd)
+    {
+        if (DwmGetWindowAttribute(hwnd, 9, out var rect, Marshal.SizeOf<RECT>()) == 0) return rect;
+        return GetWindowRect(hwnd, out var fallback) ? fallback : default;
+    }
 
     static string _cachedProcName = "";
     static uint _cachedPid;

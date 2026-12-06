@@ -16,7 +16,7 @@
             <fl:SettingRow Title="文字变化时渐显">
                 <fl:FluentToggle IsChecked="{Binding AnimFadeText, Mode=TwoWay}" Label="文字变化时渐显" />
             </fl:SettingRow>
-            <fl:SettingRow Title="动画时长" Hint="几何与文字切换的时长">
+            <fl:SettingRow Title="动画时长" Hint="几何形状与文字切换的动画时长">
                 <fl:NumberBox Minimum="0" Maximum="2000" Step="10" Suffix=" ms"
                               Value="{Binding AnimationDurationMs, Mode=TwoWay}" Label="动画时长" />
             </fl:SettingRow>

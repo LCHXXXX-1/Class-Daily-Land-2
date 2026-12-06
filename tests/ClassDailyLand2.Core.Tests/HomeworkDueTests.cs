@@ -5,14 +5,10 @@ using Xunit;
 namespace ClassDailyLand2.Core.Tests;
 
 /// <summary>
-/// 作业「提交时段」的排位 + 到点触发。
+/// 作业「提交时间」的解析与展示。
 ///
-/// 规则（用户原话的落点）：
-///   · 提交时段 = [本节下课, 下一节上课)
-///   · 时段内         → 整个科目板块顶到最前
-///   · 还没到 / 没设  → 按原顺序
-///   · 补交           → 正常作业之后
-///   · 时段结束       → 整块沉到最底（已过提交时间）
+/// 规则（现行）：提交时间只做**截止标注**，不再参与排位、到点也不再弹通知
+/// （排位 / 到点触发的测试随功能一起移除）。
 /// </summary>
 public class HomeworkDueTests
 {
@@ -21,169 +17,11 @@ public class HomeworkDueTests
     static HomeworkItem Item(string due, string kind = HomeworkDueKinds.Period, string fired = "", string dueEnd = "") =>
         new() { Subject = "数学", Content = "习题", Due = due, DueEnd = dueEnd, DueKind = kind, DueFired = fired };
 
-    // ——— 排位：没有时段的旧数据 / 自定义时间 ———
-
-    [Fact]
-    public void NoDue_StaysNormal()
-    {
-        Assert.Equal(HomeworkSlot.Normal, HomeworkDue.SlotOf(Item("", HomeworkDueKinds.None), Now));
-    }
-
-    [Fact]
-    public void FutureDue_StaysNormal()
-    {
-        Assert.Equal(HomeworkSlot.Normal, HomeworkDue.SlotOf(Item("2026-11-07 11:30"), Now));
-    }
-
-    [Fact]
-    public void DueButNotFired_WithNoWindow_SinksToBottom()
-    {
-        // 没有时段终点（老数据 / 自定义时间）：过了点就是「已过提交时间」
-        Assert.Equal(HomeworkSlot.Expired, HomeworkDue.SlotOf(Item("2026-11-07 10:00"), Now));
-    }
-
-    [Fact]
-    public void DueAndFired_WithNoWindow_MovesToTop()
-    {
-        // 自定义时间仍沿用旧规则：程序看着它到点就置顶
-        Assert.Equal(HomeworkSlot.Top,
-            HomeworkDue.SlotOf(Item("2026-11-07 10:40", fired: "2026-11-07 10:40"), Now));
-    }
-
-    [Fact]
-    public void FiredYesterday_SinksToday()
-    {
-        Assert.Equal(HomeworkSlot.Expired,
-            HomeworkDue.SlotOf(Item("2026-11-06 15:00", fired: "2026-11-06 15:00"), Now));
-    }
-
-    [Fact]
-    public void Late_RanksAboveExpired_ButBelowNormal()
-    {
-        Assert.Equal(HomeworkSlot.Late, HomeworkDue.SlotOf(Item("", HomeworkDueKinds.Late), Now));
-        Assert.Equal(HomeworkSlot.Late, HomeworkDue.SlotOf(Item("2026-11-09 09:00", HomeworkDueKinds.Late), Now));
-
-        // 排序值：Normal < Late < Expired
-        Assert.True(HomeworkSlot.Normal < HomeworkSlot.Late);
-        Assert.True(HomeworkSlot.Late < HomeworkSlot.Expired);
-    }
-
-    // ——— 排位：提交时段 [due, dueEnd) ———
-
-    [Fact]
-    public void BeforeWindow_StaysNormal()
-    {
-        Assert.Equal(HomeworkSlot.Normal,
-            HomeworkDue.SlotOf(Item("2026-11-07 10:41", dueEnd: "2026-11-07 10:55"), Now.AddMinutes(-1)));
-    }
-
-    [Fact]
-    public void InsideWindow_MovesToTop()
-    {
-        var item = Item("2026-11-07 10:41", dueEnd: "2026-11-07 10:55");
-        Assert.Equal(HomeworkSlot.Top, HomeworkDue.SlotOf(item, Now));
-        Assert.Equal(HomeworkSlot.Top, HomeworkDue.SlotOf(item, Now.AddMinutes(13)));
-    }
-
-    [Fact]
-    public void WindowEnd_SinksToBottom()
-    {
-        var item = Item("2026-11-07 10:41", dueEnd: "2026-11-07 10:55");
-        Assert.Equal(HomeworkSlot.Expired, HomeworkDue.SlotOf(item, Now.AddMinutes(14)));
-    }
-
-    // ——— 板块排位：取组内最靠上的一条 ———
-
-    [Fact]
-    public void GroupSlot_AnyItemInWindow_PutsWholeBlockOnTop()
-    {
-        var items = new List<HomeworkItem>
-        {
-            Item("2026-11-07 10:41", dueEnd: "2026-11-07 10:55"),   // 时段内
-            Item("2026-11-07 11:30", dueEnd: "2026-11-07 11:40"),   // 还没到
-        };
-        Assert.Equal(HomeworkSlot.Top, HomeworkDue.GroupSlot(items, Now));
-    }
-
-    [Fact]
-    public void GroupSlot_FirstExpiredSecondPending_ReturnsToNormal()
-    {
-        // 用户描述：第 1 样过完、第 2 样还没到 → 整个物理板块回原位
-        var items = new List<HomeworkItem>
-        {
-            Item("2026-11-07 10:35", dueEnd: "2026-11-07 10:40"),   // 已过
-            Item("2026-11-07 10:45", dueEnd: "2026-11-07 10:50"),   // 还没到
-        };
-        Assert.Equal(HomeworkSlot.Normal, HomeworkDue.GroupSlot(items, Now));
-    }
-
-    [Fact]
-    public void GroupSlot_AllExpired_SinksWholeBlock()
-    {
-        var items = new List<HomeworkItem>
-        {
-            Item("2026-11-07 10:35", dueEnd: "2026-11-07 10:40"),
-            Item("2026-11-07 10:38", dueEnd: "2026-11-07 10:39"),
-        };
-        Assert.Equal(HomeworkSlot.Expired, HomeworkDue.GroupSlot(items, Now));
-    }
-
-    [Fact]
-    public void GroupSlot_LateAndExpired_UsesLate()
-    {
-        var items = new List<HomeworkItem>
-        {
-            Item("", HomeworkDueKinds.Late),
-            Item("2026-11-07 10:35", dueEnd: "2026-11-07 10:40"),
-        };
-        Assert.Equal(HomeworkSlot.Late, HomeworkDue.GroupSlot(items, Now));
-    }
-
-    // ——— 到点触发 ———
-
-    [Fact]
-    public void Watcher_FiresOnce_WithinCatchUpWindow()
-    {
-        var watcher = new HomeworkDueWatcher();
-        var items = new List<HomeworkItem> { Item("2026-11-07 10:40", fired: "2026-11-07 10:40") };
-
-        // 已经触发过的不会再报
-        Assert.Empty(watcher.Tick(items, Now));
-
-        var fresh = new List<HomeworkItem> { Item("2026-11-07 10:40") };
-        var fired = watcher.Tick(fresh, Now);
-        Assert.Single(fired);
-        Assert.Same(fresh[0], fired[0]);
-    }
-
-    [Fact]
-    public void Watcher_IgnoresLongMissedDue()
-    {
-        var watcher = new HomeworkDueWatcher();
-        // 30 分钟前就该交的：当"错过了"，不再补通知
-        var items = new List<HomeworkItem> { Item("2026-11-07 10:10") };
-        Assert.Empty(watcher.Tick(items, Now));
-    }
-
-    [Fact]
-    public void Watcher_ReportsLayoutChange_WhenSlotFlips()
-    {
-        var watcher = new HomeworkDueWatcher();
-        var items = new List<HomeworkItem> { Item("2026-11-07 11:30", dueEnd: "2026-11-07 11:40") };
-
-        watcher.Tick(items, Now);
-        Assert.False(watcher.LayoutChanged);       // 第一拍只是建立基线
-
-        watcher.Tick(items, new DateTime(2026, 11, 7, 11, 31, 0));
-        Assert.True(watcher.LayoutChanged);        // 进入提交时段 → 排位变了
-    }
-
-    // ——— 小字提示 ———
 
     [Fact]
     public void Hint_CoversTheStates()
     {
-        Assert.Equal("补交 · 排最后", HomeworkDue.Hint(Item("", HomeworkDueKinds.Late), Now));
+        Assert.Equal("补交（仅作标记）", HomeworkDue.Hint(Item("", HomeworkDueKinds.Late), Now));
         Assert.Equal("11:30 截止", HomeworkDue.Hint(Item("2026-11-07 11:30"), Now));
         Assert.Equal("已过提交时间", HomeworkDue.Hint(Item("2026-11-07 10:00"), Now));
         Assert.Equal("已过提交时间",
@@ -209,7 +47,30 @@ public class HomeworkDueTests
         Assert.False(HomeworkDue.TryParse("", out _));
     }
 
-    /// <summary>老 homework.json 没有这几个键：读出来是空串，排位保持原样。</summary>
+    // ——— 编辑器输入：只填时刻且已经过去的顺延到次日 ———
+
+    [Fact]
+    public void ParseForInput_RollsPastTimeOnlyToTomorrow()
+    {
+        var late = new DateTime(2026, 11, 7, 22, 30, 0);
+
+        Assert.True(HomeworkDue.TryParseForInput("22:00", late, out var rolled));
+        Assert.Equal(new DateTime(2026, 11, 8, 22, 0, 0), rolled);
+
+        // 还没到的时刻不动
+        Assert.True(HomeworkDue.TryParseForInput("23:00", late, out var same));
+        Assert.Equal(new DateTime(2026, 11, 7, 23, 0, 0), same);
+    }
+
+    [Fact]
+    public void ParseForInput_KeepsExplicitDate()
+    {
+        // 明确写了日期 = 用户的明确意图（补录昨天也合理），不顺延
+        Assert.True(HomeworkDue.TryParseForInput("2026-11-06 10:00", Now, out var past));
+        Assert.Equal(new DateTime(2026, 11, 6, 10, 0, 0), past);
+    }
+
+    /// <summary>老 homework.json 没有这几个键：读出来是空串，行为保持原样。</summary>
     [Fact]
     public void LegacyItem_WithoutNewFields_BehavesAsBefore()
     {
@@ -217,7 +78,6 @@ public class HomeworkDueTests
         Assert.Null(legacy.DueTime);
         Assert.Null(legacy.DueEndTime);
         Assert.False(legacy.IsLate);
-        Assert.Equal(HomeworkSlot.Normal, HomeworkDue.SlotOf(legacy, Now));
         Assert.Equal("", HomeworkDue.Hint(legacy, Now));
     }
 

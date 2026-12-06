@@ -456,10 +456,7 @@ public partial class InteractionPage : UserControl
     public InteractionPage() => InitializeComponent();
 }
 
-public partial class IslandPage : UserControl
-{
-    public IslandPage() => InitializeComponent();
-}
+// IslandPage 的构造与逻辑在 IslandPage.xaml.cs（v4 小部件管理）
 
 public partial class SchedulePage : UserControl
 {

@@ -8,12 +8,12 @@
 
         <!-- 主窗口 -->
         <fl:SettingGroup Title="主窗口" Icon="{StaticResource Icon.Gear}" TileColor="#FF0F6CBD">
-                    <fl:SettingRow Title="显示班级日常窗口" Hint="关掉之后，托盘菜单里还能再打开">
+                    <fl:SettingRow Title="显示班级日常窗口" Hint="关闭后仍可从托盘菜单重新打开">
                         <fl:FluentToggle IsChecked="{Binding ShowMainWindow, Mode=TwoWay}"
                                          Label="显示班级日常窗口" />
                     </fl:SettingRow>
 
-                    <fl:SettingRow Title="窗口宽度" Hint="占屏幕宽度的百分之多少">
+                    <fl:SettingRow Title="窗口宽度" Hint="窗口宽度占屏幕宽度的百分比">
                         <StackPanel Orientation="Horizontal">
                             <Slider Minimum="10" Maximum="80" TickFrequency="1" IsSnapToTickEnabled="True"
                                     Value="{Binding MainWidthPercent, Mode=TwoWay}"
@@ -23,7 +23,7 @@
                         </StackPanel>
                     </fl:SettingRow>
 
-                    <fl:SettingRow Title="窗口不透明度" Hint="低于 100% 时可见桌面内容">
+                    <fl:SettingRow Title="窗口不透明度" Hint="低于 100% 时窗口半透明，可透视桌面内容">
                         <StackPanel Orientation="Horizontal">
                             <Slider Minimum="30" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True"
                                     Value="{Binding MainOpacityPercent, Mode=TwoWay}"

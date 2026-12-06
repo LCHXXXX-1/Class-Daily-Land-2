@@ -176,6 +176,9 @@ public sealed class IslandPanelHost
 
     public IslandPanelHost(AppController ctx) => _ctx = ctx;
 
+    /// <summary>面板是否处于展开状态（主岛点击时据此决定"收起面板"还是"渐隐"）。</summary>
+    public bool IsOpen => _open;
+
     /// <summary>插件面板（排在「今日课程」右側；总宽超限时先丢它们）。</summary>
     public Func<IReadOnlyList<PanelRender>>? PluginPanelsProvider { get; set; }
 
@@ -353,14 +356,20 @@ public sealed class IslandPanelHost
 
     void OnGlobalMouseDown(int x, int y)
     {
+        // ★ 钩子回调里只做最便宜的事：确实开着才往 UI 线程投一次。
+        //   窗口命中测试（最多 5 次 GetWindowRect）和关面板都挪到消息循环里做 ——
+        //   WH_MOUSE_LL 的回调超时会被系统**静默摘钩**，不能在钩子里干正事。
         if (!_open) return;
-        if (ContainsScreenPoint(x, y)) return;
 
-        // 钩子回调里直接关窗容易和 WPF 的输入处理重入，转到下一次消息再收起
         var dispatcher = Application.Current?.Dispatcher ?? _ctx.Island?.Dispatcher;
-        if (dispatcher is null) { Collapse(); return; }
+        if (dispatcher is null) return;     // 消息循环已经没了，交给窗口关闭路径收尾
 
-        dispatcher.BeginInvoke(new Action(() => { if (_open) Collapse(); }));
+        dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (!_open) return;
+            if (ContainsScreenPoint(x, y)) return;
+            Collapse();
+        }));
     }
 
     bool ContainsScreenPoint(int x, int y)
@@ -385,7 +394,11 @@ public sealed class IslandPanelHost
 
         var lines = new List<string>();
         foreach (var (index, period, course) in items)
-            lines.Add($"{(status.IsOngoing && status.Index == index ? "▸ " : "   ")}{course}  {Shift(period.Start)}");
+        {
+            // FromPreviousDay 的 Index 是昨天课表的下标：拿它标今天的行会标到无关那节课上
+            var isNow = status.IsOngoing && !status.FromPreviousDay && status.Index == index;
+            lines.Add($"{(isNow ? "▸ " : "   ")}{course}  {Shift(period.Start)}");
+        }
 
         if (status.Status == ScheduleEngine.StatusHoliday)
         {

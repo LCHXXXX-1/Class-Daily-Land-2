@@ -5,7 +5,7 @@ namespace ClassDailyLand2.Core.Engine;
 /// <summary>一节课在某天的展示条目（供主窗 / 下拉面板 / 导表使用）。</summary>
 public sealed record DayEntry(
     int Index, string Period, string Course, string Start, string End,
-    bool IsBreak, string State);   // State: "past" / "now" / "future" / "empty"
+    string State);   // State: "past" / "now" / "future" / "empty"
 
 /// <summary>
 /// 课表状态计算，纯逻辑、无 UI 依赖（需求文档第四节）。
@@ -213,7 +213,34 @@ public sealed class ScheduleEngine
                 Logger.Current?.Trace($"[课表计算] 今天是调休补课日，按周{makeup.AsWeekday + 1} 课表取课");
         }
 
-        // 3) 今天没有任何课
+        var advanceSec = Math.Max(0, advanceMinutes) * 60;
+
+        // ★ 3) 跨午夜的课："昨天开课、今天才下课"的实例必须在今天的一切比对**之前**判定。
+        //   旧实现把这段写在主循环内部（遍历今天的节次时顺手查昨天实例）：凌晨任何一节
+        //   "待上课"都会先命中 now < effStart 提前返回 upcoming，该分支永远走不到；
+        //   今天整天空课时又会被下面的 items.Count == 0 早退拦掉（周五晚自习拖到周六正是这种）。
+        //   因此改为用**昨天**的课表单独扫一遍跨午夜条目。
+        {
+            var yBase = today.AddDays(-1);
+            foreach (var (yIndex, yPeriod, yCourse) in CoursesOfDay(yBase))
+            {
+                var yStartSec = StartSec(yPeriod);
+                var yEndSec = EndSec(yPeriod);
+                if (yEndSec >= yStartSec) continue;   // 不跨午夜的昨天课不可能延续到现在
+                yEndSec += 86400;
+                var yStart = yBase.AddSeconds(yStartSec).AddSeconds(offsetSeconds).AddSeconds(-advanceSec);
+                var yEnd = yBase.AddSeconds(yEndSec).AddSeconds(offsetSeconds);
+                if (now >= yStart && now <= yEnd)
+                {
+                    Logger.Current?.Trace("[课表计算] 命中跨午夜课：昨天开课、现在仍在上课窗内");
+                    return Ongoing(yIndex, yPeriod, yCourse, yStart, yEnd,
+                                   TimeUtil.FormatSeconds(yStartSec), TimeUtil.FormatSeconds(yEndSec),
+                                   fromPreviousDay: true);
+                }
+            }
+        }
+
+        // 4) 今天没有任何课
         if (items.Count == 0)
         {
             Logger.Current?.Trace("[课表计算] 今天没有任何课程条目，状态 = none");
@@ -221,10 +248,9 @@ public sealed class ScheduleEngine
         }
         Logger.Current?.Trace($"[课表计算] 今天共 {items.Count} 节有课，逐节比对时间窗");
 
-        var advanceSec = Math.Max(0, advanceMinutes) * 60;
-
         // 上课中状态的构造（今天开课的节次、以及昨天开课今天才下课的节次共用）
-        ScheduleStatus Ongoing(int idx, Period p, string c, DateTime winStart, DateTime winEnd, string sStr, string eStr)
+        ScheduleStatus Ongoing(int idx, Period p, string c, DateTime winStart, DateTime winEnd,
+                               string sStr, string eStr, bool fromPreviousDay = false)
         {
             var remain = ClampSec((int)(winEnd - now).TotalSeconds);
             var duration = ClampSec((int)(winEnd - winStart).TotalSeconds);
@@ -235,7 +261,7 @@ public sealed class ScheduleEngine
                 StatusOngoing, c, p.Name, sStr, eStr,
                 UntilSec: 0, UntilMin: 0, AdvanceSec: advanceSec,
                 RemainSec: remain, RemainMin: CeilMin(remain),
-                DurationSec: duration, Index: idx, Name: null);
+                DurationSec: duration, Index: idx, Name: null, FromPreviousDay: fromPreviousDay);
         }
 
         foreach (var (index, period, course) in items)
@@ -248,17 +274,7 @@ public sealed class ScheduleEngine
             var startStr = TimeUtil.FormatSeconds(startSec);
             var endStr = TimeUtil.FormatSeconds(endSec);
 
-            // ★ 跨午夜的课在 00:00~下课这段时间仍属于"昨天那节"。
-            //   只按今天算的话，00:10 会对着今天 22:00 的同一节报「约 1300 分钟后」，
-            //   而人其实正在上课 —— 昨天开课、今天才下课的实例也要参与比对。
-            if (crossesMidnight)
-            {
-                var yBase = today.AddDays(-1);
-                var yStart = yBase.AddSeconds(startSec).AddSeconds(offsetSeconds).AddSeconds(-advanceSec);
-                var yEnd = yBase.AddSeconds(endSec).AddSeconds(offsetSeconds);
-                if (now >= yStart && now <= yEnd)
-                    return Ongoing(index, period, course, yStart, yEnd, startStr, endStr);
-            }
+            // 跨午夜的"昨天开课"实例已在主循环之前用昨天的课表判定过，这里只比对今天的实例。
 
             var effStart = today.AddSeconds(startSec).AddSeconds(offsetSeconds).AddSeconds(-advanceSec);
             var effEnd = today.AddSeconds(endSec).AddSeconds(offsetSeconds);
@@ -299,7 +315,8 @@ public sealed class ScheduleEngine
             : CleanNames(CoursesFor(now.Date));
 
         var status = Compute(now, advanceMinutes, offsetSeconds);
-        var currentIndex = status.IsOngoing ? status.Index : int.MinValue;
+        // 跨午夜的上课中：Index 属于**昨天**的课表，不能拿来标今天的行
+        var currentIndex = status.IsOngoing && !status.FromPreviousDay ? status.Index : int.MinValue;
         var list = new List<DayEntry>(periods.Count);
         for (var i = 0; i < periods.Count; i++)
         {
@@ -312,7 +329,7 @@ public sealed class ScheduleEngine
                 : ended ? "past"
                 : "future";
             list.Add(new DayEntry(i, periods[i].Name, course,
-                TimeUtil.FormatSeconds(StartSec(periods[i])), TimeUtil.FormatSeconds(endSec), false, state));
+                TimeUtil.FormatSeconds(StartSec(periods[i])), TimeUtil.FormatSeconds(endSec), state));
         }
         return list;
     }
@@ -350,8 +367,12 @@ public sealed class ScheduleEngine
 
     static List<string> Pad(List<string> list, int count)
     {
-        while (list.Count < count) list.Add("");
-        if (list.Count > count) list.RemoveRange(count, list.Count - count);
-        return list;
+        // ★ 不得改入参：调用方会把 _file.TempAdjust.Courses（与持久化共享的模型实例）直接传进来，
+        //   旧实现原地 Add/RemoveRange——临时调课课程数多于当天节次时，每秒一次的 Compute
+        //   都会把共享模型截断，之后任何一次 Save 即造成用户调课数据永久丢失。这里改为纯函数。
+        var result = new List<string>(list);
+        while (result.Count < count) result.Add("");
+        if (result.Count > count) result.RemoveRange(count, result.Count - count);
+        return result;
     }
 }

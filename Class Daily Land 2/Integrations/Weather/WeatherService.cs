@@ -30,8 +30,8 @@ public sealed class WeatherService : IDisposable
     readonly string _locCachePath;
 
     public bool Enabled { get; private set; } = true;
-    /// <summary>sub / main / off。</summary>
-    public string ShowOn { get; private set; } = "sub";
+    /// <summary>island / main / off（v4 起副岛取消，旧值 sub 迁移为 island）。</summary>
+    public string ShowOn { get; private set; } = "island";
     public bool AutoLocate { get; private set; } = true;
     public int RefreshSec { get; private set; } = 900;
     public int IdleCollapseSec { get; private set; } = 300;
@@ -81,7 +81,7 @@ public sealed class WeatherService : IDisposable
     {
         Enabled = _settings.Bool("weather_enabled");
         var showOn = _settings.Str("weather_show_on");
-        ShowOn = showOn is "main" or "off" ? showOn : "sub";
+        ShowOn = showOn is "main" or "off" ? showOn : "island";   // 旧值 sub / 空值 → island
         AutoLocate = _settings.Bool("auto_locate");
         RefreshSec = Math.Clamp(_settings.Int("weather_refresh_sec"), 300, 3600);
         IdleCollapseSec = Math.Clamp(_settings.Int("weather_idle_collapse_sec"), 0, 3600);
@@ -312,9 +312,9 @@ public sealed class WeatherService : IDisposable
 
     // ————————————————————— 显示位 —————————————————————
 
-    /// <summary>副岛内容（标题=温度，正文=天气词）。由 AppController 决定这一秒要不要用它。</summary>
-    public (string Title, string Value)? SubIsland =>
-        !Enabled || ShowOn != "sub" || Snapshot is null ? null : (Snapshot.TempText, Snapshot.Text);
+    /// <summary>岛小部件内容（标题=温度，正文=天气词）。由 AppController 决定这一秒要不要用它。</summary>
+    public (string Title, string Value)? IslandContent =>
+        !Enabled || ShowOn != "island" || Snapshot is null ? null : (Snapshot.TempText, Snapshot.Text);
 
     /// <summary>主窗插件区块：标题 + 两行详情 + 天气动画（BoardArt）。</summary>
     public BoardSection? BoardSection
@@ -378,19 +378,33 @@ public sealed class WeatherService : IDisposable
         }
     }
 
+    /// <summary>写缓存的代次：只有最后一次抓到的快照允许落盘，避免两个后台写反过来覆盖。</summary>
+    int _cacheWriteStamp;
+
     void SaveCacheIfDue()
     {
         if (!_cacheDirty) return;
         _cacheDirty = false;
-        try
+
+        // ★ 写盘放到后台：Flush 由每秒 tick（UI 线程）调用，数据目录落在 OneDrive 上时
+        //   一次 JSON 写就能吃掉几十毫秒，正好砸在灵动岛的合成节拍上。
+        //   快照是 record（值语义），抓到局部变量后后台只碰这份副本。
+        var snapshot = Snapshot;
+        if (snapshot is null) return;
+
+        var stamp = ++_cacheWriteStamp;
+        _ = Task.Run(() =>
         {
-            if (Snapshot is not null)
-                Core.Storage.AtomicJson.Write(_cachePath, new WeatherCacheDto { Snap = Snapshot });
-        }
-        catch (Exception ex)
-        {
-            _log.Warn("写天气缓存失败：" + ex.Message);
-        }
+            if (stamp != _cacheWriteStamp) return;   // 期间又攒了更新的，这份不必写了
+            try
+            {
+                Core.Storage.AtomicJson.Write(_cachePath, new WeatherCacheDto { Snap = snapshot }, durable: false);
+            }
+            catch (Exception ex)
+            {
+                _log.Warn("写天气缓存失败：" + ex.Message);
+            }
+        });
     }
 
     /// <summary>由 AppController 在每秒 Tick 末尾调，落盘频率跟着数据刷新走（不是每秒写）。</summary>

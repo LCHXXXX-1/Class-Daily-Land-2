@@ -8,15 +8,15 @@
 
         <!-- 上课提醒 -->
         <fl:SettingGroup Title="上课提醒" Icon="{StaticResource Icon.Clock}" TileColor="#FFF7630C">
-                    <fl:SettingRow Title="倒计时时长" Hint="上课前显示蓝色倒计时">
+                    <fl:SettingRow Title="倒计时时长" Hint="上课前以蓝色倒计时条显示剩余时间">
                         <fl:NumberBox Minimum="5" Maximum="600" Step="5" Suffix=" 秒"
                                       Value="{Binding IslandCountdownSec, Mode=TwoWay}" Label="倒计时时长" />
                     </fl:SettingRow>
-                    <fl:SettingRow Title="提前提醒" Hint="整体提前几分钟进上课状态（下课时间不变）">
+                    <fl:SettingRow Title="提前提醒" Hint="整体提前若干分钟进入上课状态（下课时间保持不变）">
                         <fl:NumberBox Minimum="0" Maximum="60" Step="1" Suffix=" 分钟"
                                       Value="{Binding ScheduleAdvanceMinutes, Mode=TwoWay}" Label="提前提醒" />
                     </fl:SettingRow>
-                    <fl:SettingRow Title="时间偏移" Hint="负数为提前，正数为延后">
+                    <fl:SettingRow Title="时间偏移" Hint="负值表示提前，正值表示延后">
                         <fl:NumberBox Minimum="-1800" Maximum="1800" Step="1" Suffix=" 秒"
                                       Value="{Binding ScheduleTimeOffsetSeconds, Mode=TwoWay}" Label="时间偏移" />
                     </fl:SettingRow>

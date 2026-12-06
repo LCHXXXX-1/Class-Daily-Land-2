@@ -100,4 +100,43 @@ public class SettingsCenterTests : IDisposable
         reread.Load();
         Assert.True(reread.Current.Extras.ContainsKey("some_future_key"));
     }
+
+    /// <summary>
+    /// 岛上两处字号必须是**两项独立设置**：课程文案（左侧）与小部件（右侧）。
+    /// 以前只有一项、课程文案靠「小部件 + 3」推导，用户没办法只调其中一个。
+    /// 这里把三件事钉住：两个键都存在且都在「灵动岛」页（否则本页恢复默认漏项）、
+    /// 默认值仍是旧观感（14 / 11）、夹取范围各自独立。
+    /// </summary>
+    [Fact]
+    public void IslandFonts_AreTwoIndependentSettings()
+    {
+        var meta = AppSettings.All.ToDictionary(m => m.Key, StringComparer.Ordinal);
+        Assert.True(meta.ContainsKey("island_core_font"), "缺少课程文案字号设置项");
+        Assert.True(meta.ContainsKey("island_widget_font"), "缺少小部件字号设置项");
+
+        // 旧观感：小部件 11，课程文案 14（= 11 + 3）
+        Assert.Equal(14, Convert.ToInt32(meta["island_core_font"].Default));
+        Assert.Equal(11, Convert.ToInt32(meta["island_widget_font"].Default));
+
+        var islandPage = AppSettings.PageKeys[AppSettings.PageIsland].ToHashSet(StringComparer.Ordinal);
+        Assert.Contains("island_core_font", islandPage);
+        Assert.Contains("island_widget_font", islandPage);
+    }
+
+    [Fact]
+    public void IslandFonts_ClampIndependently()
+    {
+        var settings = new AppSettings();
+
+        // 各自越界都夹在自己的区间里：10–28 / 9–20
+        settings.Set("island_core_font", 999);
+        settings.Set("island_widget_font", 1);
+        Assert.Equal(28, settings.GetInt("island_core_font"));
+        Assert.Equal(9, settings.GetInt("island_widget_font"));
+
+        // 改一项不会带动另一项（这正是旧实现做不到的）
+        settings.Set("island_core_font", 20);
+        Assert.Equal(20, settings.GetInt("island_core_font"));
+        Assert.Equal(9, settings.GetInt("island_widget_font"));
+    }
 }

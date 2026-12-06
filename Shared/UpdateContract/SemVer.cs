@@ -9,14 +9,8 @@ namespace ClassDailyLand2.UpdateContract;
 /// 而我们的 beta 通道正是这种格式。而且 <c>Version</c> 会把 <c>1.0</c> 当成
 /// <c>1.0.-1.-1</c>，与 <c>1.0.0</c> 比较时判成"更小"，会误报更新。
 ///
-/// <para><b>与 semver 的偏差（本项目约定）</b>：允许可选的**第四段修订号**
-/// （<c>1.8.8.1</c>）—— 发版时"再补一个热修"直接用第四段，不必跳 Patch。
-/// 它排在 Patch 之后、预发布标识之前：<c>1.8.8 &lt; 1.8.8.1 &lt; 1.8.8.2</c>，
-/// 且 <c>1.8.8.1-beta &lt; 1.8.8.1</c>（预发布永远小于同号正式版）。
-/// 只有 3 段时行为与标准 semver 完全一致。</para>
-///
-/// 比较规则：
-///   1. 主 / 次 / 修订 / 第四段 数值比较；
+/// 比较规则（严格按 semver）：
+///   1. 主 / 次 / 修订 数值比较；
 ///   2. 都有预发布标识时逐段比较：纯数字段按数值，数字段 &lt; 字母段，段数少的更小；
 ///   3. 有预发布标识的版本 **小于** 同号正式版（1.0.0-beta &lt; 1.0.0）；
 ///   4. 忽略 <c>+build</c> 元数据。
@@ -27,42 +21,40 @@ public readonly struct SemVer : IComparable<SemVer>, IEquatable<SemVer>
     public int Minor { get; }
     public int Patch { get; }
 
-    /// <summary>第四段修订号（<c>1.8.8.1</c> 的最后一位）；源文本没写时为 0。</summary>
+    /// <summary>
+    /// 第四段修订号（内部 FileVersion 形态 <c>1.8.8.1</c>）；标准三段写法为 0。
+    /// 比较时参与核心数值比较（1.8.8.1 &gt; 1.8.8），位于预发布判定之前。
+    /// </summary>
     public int Revision { get; }
 
-    /// <summary>源文本里是否真的写了第四段 —— 只影响 <see cref="ToString"/>（<c>1.8.8</c> 不该被打成 <c>1.8.8.0</c>）。</summary>
-    public bool HasRevision { get; }
-
     /// <summary>预发布标识（<c>1.0.0-beta.2</c> → <c>["beta","2"]</c>）；空表示正式版。</summary>
-    public IReadOnlyList<string> PreRelease { get; }
+    /// <remarks>struct 默认值没有经过构造器，必须在这里兜底为空数组，否则比较路径直接 NRE。</remarks>
+    readonly string[]? _pre;
+    public IReadOnlyList<string> PreRelease => _pre ?? Array.Empty<string>();
 
     /// <summary>解析是否成功。默认构造（<c>default(SemVer)</c>）是无效值。</summary>
     public bool IsValid { get; }
 
-    /// <summary>
-    /// ★ 必须按 null 判断：<c>default(SemVer)</c> 不跑构造函数，<see cref="PreRelease"/> 是 null。
-    ///   <c>AppVersion.Value</c> 在版本号解析不出来时会退化成 default，而它的 ToString()
-    ///   读的就是这个属性 —— 曾经因为 <c>1.8.8.1</c> 解析失败，这里抛
-    ///   NullReferenceException，把整次"检查更新"带成"检查更新失败"。
-    /// </summary>
-    public bool IsPreRelease => PreRelease is { Count: > 0 };
+    public bool IsPreRelease => PreRelease.Count > 0;
 
-    SemVer(int major, int minor, int patch, int revision, bool hasRevision, string[] pre)
+    SemVer(int major, int minor, int patch, int revision, string[] pre)
     {
         Major = major;
         Minor = minor;
         Patch = patch;
         Revision = revision;
-        HasRevision = hasRevision;
-        PreRelease = pre;
+        _pre = pre;
         IsValid = true;
     }
 
-    public static SemVer Zero => new(0, 0, 0, 0, false, Array.Empty<string>());
+    public static SemVer Zero => new(0, 0, 0, 0, Array.Empty<string>());
 
     /// <summary>
     /// 解析。<c>1</c> / <c>1.2</c> / <c>1.2.3</c> / <c>1.2.3.4</c> / <c>1.2.3-beta.1</c> / <c>1.2.3+build</c> 都认；
     /// 缺的段补 0。失败返回 false（不抛）。
+    /// ★ 第 4 段是内部 FileVersion 的修订号（本机版本 "1.8.8.1"）：
+    ///   旧实现只认 1~3 段，AppVersion.Value 恒解析失败退成 0.0.0，
+    ///   导致任何远端版本都"比本机新"，反复提示已装过的版本甚至降级安装。
     /// </summary>
     public static bool TryParse(string? text, out SemVer version)
     {
@@ -88,7 +80,7 @@ public readonly struct SemVer : IComparable<SemVer>, IEquatable<SemVer>
             if (pre.Any(part => part.Length == 0)) return false;
         }
 
-        // 3) 主段：1~4 个非负整数（第 4 段是本项目的修订号）
+        // 3) 主段：1~4 个非负整数（第 4 段为修订号）
         var parts = s.Split('.', StringSplitOptions.None);
         if (parts.Length is < 1 or > 4) return false;
 
@@ -99,7 +91,7 @@ public readonly struct SemVer : IComparable<SemVer>, IEquatable<SemVer>
                 return false;
         }
 
-        version = new SemVer(nums[0], nums[1], nums[2], nums[3], parts.Length == 4, pre);
+        version = new SemVer(nums[0], nums[1], nums[2], nums[3], pre);
         return true;
     }
 
@@ -114,24 +106,19 @@ public readonly struct SemVer : IComparable<SemVer>, IEquatable<SemVer>
         if (c != 0) return c;
         c = Patch.CompareTo(other.Patch);
         if (c != 0) return c;
-
-        // 第四段：源文本没写 = 0，所以 1.8.8 与 1.8.8.0 等价、1.8.8 < 1.8.8.1
         c = Revision.CompareTo(other.Revision);
         if (c != 0) return c;
 
-        var mine = PreRelease ?? Array.Empty<string>();
-        var theirs = other.PreRelease ?? Array.Empty<string>();
-
         // 无预发布标识 = 正式版，比任何预发布都大
-        if (mine.Count == 0 && theirs.Count == 0) return 0;
-        if (mine.Count == 0) return 1;
-        if (theirs.Count == 0) return -1;
+        if (PreRelease.Count == 0 && other.PreRelease.Count == 0) return 0;
+        if (PreRelease.Count == 0) return 1;
+        if (other.PreRelease.Count == 0) return -1;
 
-        var len = Math.Min(mine.Count, theirs.Count);
+        var len = Math.Min(PreRelease.Count, other.PreRelease.Count);
         for (var i = 0; i < len; i++)
         {
-            var a = mine[i];
-            var b = theirs[i];
+            var a = PreRelease[i];
+            var b = other.PreRelease[i];
             var an = long.TryParse(a, NumberStyles.None, CultureInfo.InvariantCulture, out var anv);
             var bn = long.TryParse(b, NumberStyles.None, CultureInfo.InvariantCulture, out var bnv);
 
@@ -151,13 +138,12 @@ public readonly struct SemVer : IComparable<SemVer>, IEquatable<SemVer>
         }
 
         // 前缀相同：段数多的更大（1.0.0-beta < 1.0.0-beta.2）
-        return mine.Count.CompareTo(theirs.Count);
+        return PreRelease.Count.CompareTo(other.PreRelease.Count);
     }
 
     public bool Equals(SemVer other) => CompareTo(other) == 0;
     public override bool Equals(object? obj) => obj is SemVer v && Equals(v);
-    public override int GetHashCode() =>
-        HashCode.Combine(Major, Minor, Patch, Revision, PreRelease?.Count ?? 0);
+    public override int GetHashCode() => HashCode.Combine(Major, Minor, Patch, Revision, PreRelease.Count);
 
     public static bool operator >(SemVer a, SemVer b) => a.CompareTo(b) > 0;
     public static bool operator <(SemVer a, SemVer b) => a.CompareTo(b) < 0;
@@ -168,8 +154,7 @@ public readonly struct SemVer : IComparable<SemVer>, IEquatable<SemVer>
 
     public override string ToString()
     {
-        // 只在源文本原本就写了第四段时才输出它 —— 否则插件市场里满屏的 "1.0.0.0"
-        var core = HasRevision ? $"{Major}.{Minor}.{Patch}.{Revision}" : $"{Major}.{Minor}.{Patch}";
+        var core = Revision > 0 ? $"{Major}.{Minor}.{Patch}.{Revision}" : $"{Major}.{Minor}.{Patch}";
         return IsPreRelease ? core + "-" + string.Join('.', PreRelease) : core;
     }
 }

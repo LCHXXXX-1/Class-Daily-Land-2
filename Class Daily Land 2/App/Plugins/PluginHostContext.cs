@@ -55,6 +55,7 @@ internal sealed class PluginHostContext : IPluginHost
     public string RegisterIslandExtra(IslandExtraSpec spec) => _manager.Registry.AddIslandExtra(Id, spec);
     public string RegisterIslandBadge(IslandBadgeSpec spec) => _manager.Registry.AddIslandBadge(Id, spec);
     public string RegisterSubIsland(SubIslandSpec spec) => _manager.Registry.AddSubIsland(Id, spec);
+    public string RegisterIslandWidget(IslandWidgetSpec spec) => _manager.Registry.AddIslandWidget(Id, spec);
     public string RegisterPanel(PanelSpec spec) => _manager.Registry.AddPanel(Id, spec);
     public string RegisterBoardSection(BoardSectionSpec spec) => _manager.Registry.AddBoardSection(Id, spec);
     public string RegisterBoardBadge(BoardBadgeSpec spec) => _manager.Registry.AddBoardBadge(Id, spec);
@@ -110,7 +111,7 @@ internal sealed class PluginHostContext : IPluginHost
                     course,
                     Shift(period.Start),
                     Shift(period.End),
-                    isToday && status.IsOngoing && status.Index == index));
+                    isToday && status.IsOngoing && !status.FromPreviousDay && status.Index == index));
             }
         }
         catch (Exception ex)
@@ -125,7 +126,8 @@ internal sealed class PluginHostContext : IPluginHost
         get
         {
             var s = Ctx.CurrentStatus;
-            if (!s.IsOngoing || s.Index < 0) return null;
+            // 跨午夜课：Index 指向昨天的课表，按今天的 CoursesOfDay 去取会取到无关课程
+            if (!s.IsOngoing || s.Index < 0 || s.FromPreviousDay) return null;
             return CoursesOfDay(Now).FirstOrDefault(c => c.Index == s.Index);
         }
     }
@@ -339,8 +341,7 @@ internal sealed class PluginHostContext : IPluginHost
 
     public void SetSubIslandExpanded(bool expanded)
     {
-        try { Ctx.SubIsland?.SetExpanded(expanded); }
-        catch (Exception ex) { Warn("SetSubIslandExpanded 失败：" + ex.Message); }
+        // 副岛已取消（契约 v4）：保留成员兼容老插件，调用无效果。
     }
 
     // ═══════════════ 六、事件 ═══════════════

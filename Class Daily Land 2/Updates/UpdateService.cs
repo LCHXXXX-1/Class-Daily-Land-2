@@ -81,7 +81,13 @@ public sealed class UpdateService
     /// 检查更新。<paramref name="silent"/> = true 时"已最新/失败"只写日志不改 UI 状态（启动检查用）。
     /// 并发调用会直接返回上一次的结果（按钮连点 5 次只发 1 个请求）。
     /// </summary>
-    public async Task<UpdateStatus> CheckAsync(bool silent = false, CancellationToken ct = default, bool forceOffer = false)
+    /// <param name="userInitiated">
+    /// 用户主动点「检查更新」。此时**不应用**「稍后再说」的跳过记录 —— 他就是在问"有没有新版本"，
+    /// 藏着不给看等于把这个按钮变成摆设（旧行为：关一次弹窗之后，手动检查永远显示"已是最新"）。
+    /// 启动自动检查仍然遵守跳过记录。
+    /// </param>
+    public async Task<UpdateStatus> CheckAsync(bool silent = false, CancellationToken ct = default,
+                                               bool forceOffer = false, bool userInitiated = false)
     {
         if (Interlocked.Exchange(ref _inFlight, 1) == 1)
         {
@@ -106,48 +112,47 @@ public sealed class UpdateService
 
             // 每次检查都按当前设置重排：用户改了更新源不必重启
             var urls = BuildVersionUrls(_settings.Str("update_source"));
-            var (file, source, error) = await UpdateSources.FetchAsync(urls, ct).ConfigureAwait(false);
+            var (file, source, servedUrl, error) = await UpdateSources.FetchAsync(urls, ct).ConfigureAwait(false);
 
             if (file is null)
             {
                 var message = string.IsNullOrWhiteSpace(error) ? "无法连接更新源" : error;
                 _log?.Invoke($"检查更新失败：{message}");
                 if (!silent) SetStatus(UpdateStage.Failed, message);
-                else Status = Status with { Stage = UpdateStage.Failed, Error = message };
+                // 静默失败也要把上一轮的 offer 清掉：否则关于页会拿旧结果渲染，
+                // ApplyAsync / ReinstallLatestAsync 还会读到过期的资源包与版本信息。
+                else Status = new UpdateStatus(UpdateStage.Failed, message, DateTime.Now, null, null, message);
                 return Status;
             }
 
-            var primaryUrl = urls.Count() > 0 ? urls[0] : "";
-            var fallbackUrl = urls.Count() > 1 ? urls[1] : primaryUrl;
+            // ★ 兜底源必须是「真正没成功的那个」，不是偏好序里的第二个：
+            //   主源超时、备源顶上时，按位置取会把成功的那颗源当成兜底 —— 等于没有兜底。
+            var primaryUrl = string.IsNullOrWhiteSpace(servedUrl) ? (urls.Count() > 0 ? urls[0] : "") : servedUrl;
+            var fallbackUrl = urls.FirstOrDefault(u => !string.Equals(u, primaryUrl, StringComparison.OrdinalIgnoreCase))
+                              ?? primaryUrl;
 
             var channel = Channel;
             var local = AppVersion.Value;
-            if (!local.IsValid)
-            {
-                // 版本号写错（比如 1.8.8.1.2 这种第五段）时 SemVer 会给 default，
-                // 结果是比对基准变成 0.0.0、界面上显示"已是最新 0.0.0"。
-                // 不报错、只留一条日志 —— 否则这条线索只有靠读代码才找得到。
-                _log?.Invoke($"本机版本号无法解析：{AppVersion.Current}（VersionInfo.Version 写错了？）");
-            }
 
             // ── 程序本体 ──
             // forceOffer：重装场景。远端版本 ≤ 本机也照常给 offer —— 重装就是"同版本再装一遍"。
             var appBlock = string.Equals(channel, "beta", StringComparison.OrdinalIgnoreCase)
                 ? file.Beta
                 : file.Stable;
-            var appOffer = BuildOffer(appBlock, channel, UpdateKind.App, source, primaryUrl, fallbackUrl, local, forceOffer);
+            var appOffer = BuildOffer(appBlock, channel, UpdateKind.App, source, primaryUrl, fallbackUrl, local,
+                includeSameVersion: forceOffer, log: _log);
 
-            // 被「稍后再说」跳过的版本不再提示，除非它是强制更新（重装时也不跳）
-            if (!forceOffer && appOffer is not null && !appOffer.IsMandatory &&
+            // 被「稍后再说」跳过的版本不再自动提示，除非它是强制更新（重装 / 用户主动检查时也不跳）
+            if (!forceOffer && !userInitiated && appOffer is not null && !appOffer.IsMandatory &&
                 string.Equals(_settings.Str("update_skipped_version"), appOffer.Version.ToString(), StringComparison.OrdinalIgnoreCase))
             {
-                _log?.Invoke($"跳过版本 {appOffer.Version}（用户点过稍后再说）");
+                _log?.Invoke($"跳过版本 {appOffer.Version}（用户点过稍后再说，启动检查不再提示；手动检查仍会显示）");
                 appOffer = null;
             }
 
             // ── 资源包（独立判定：没装过就当作 0.0.0，只要远端有就提示） ──
             var installedResources = SemVer.ParseOrZero(_settings.Str("resources_version"));
-            var resourcesOffer = BuildOffer(file.Resources, "resources", UpdateKind.Resources, source, primaryUrl, fallbackUrl, installedResources);
+            var resourcesOffer = BuildOffer(file.Resources, "resources", UpdateKind.Resources, source, primaryUrl, fallbackUrl, installedResources, log: _log);
 
             var now = DateTime.Now;
             var hasAny = appOffer is not null || resourcesOffer is not null;
@@ -175,10 +180,11 @@ public sealed class UpdateService
             else
             {
                 if (!silent) SetStatus(UpdateStage.UpToDate, $"已是最新 {local}（检查于 {now:HH:mm}）");
-                else Status = Status with { Stage = UpdateStage.UpToDate, CheckedAt = now };
+                // 静默路径同样清掉上一轮的 offer：状态里不该同时出现「已是最新」和一条旧 offer
+                else Status = new UpdateStatus(UpdateStage.UpToDate, $"已是最新 {local}", now, null, null, null);
             }
 
-            // last_update_check 只在成功时写：网络抖动不能把下次检查推迟 6 小时
+            // last_update_check 只在成功时写：失败不该覆盖上一次成功的时间（关于页要展示它）
             try
             {
                 _settings.Set("last_update_check", now.ToString("yyyy-MM-dd HH:mm:ss"), broadcast: false);
@@ -196,6 +202,7 @@ public sealed class UpdateService
         {
             _log?.Invoke($"检查更新异常：{ex}");
             if (!silent) SetStatus(UpdateStage.Failed, ex.Message);
+            else Status = new UpdateStatus(UpdateStage.Failed, ex.Message, DateTime.Now, null, null, ex.Message);
             return Status;
         }
         finally
@@ -217,20 +224,34 @@ public sealed class UpdateService
         }
     }
 
-    /// <summary>校验一块更新信息并组装 <see cref="UpdateOffer"/>；不满足条件返回 null。</summary>
+    /// <summary>
+    /// 校验一块更新信息并组装 <see cref="UpdateOffer"/>；不满足条件返回 null。
+    ///
+    /// <para><b>为什么要把拒绝原因写进日志</b>：这一层的拒绝是**静默**的 —— 发版时漏写
+    /// sha256、download_url 少个 https、版本号写成「1.8.8.1-hotfix」之类，客户端只会
+    /// 显示「已是最新」，日志里一行可疑记录都没有，等于把发布事故吞掉。所以每条拒绝都带上
+    /// 通道名与具体原因（只记日志，不改变返回值）。</para>
+    /// </summary>
     static UpdateOffer? BuildOffer(object? block, string channel, UpdateKind kind, string source,
                                    string primaryUrl, string fallbackUrl, SemVer baseline,
-                                   bool includeSameVersion = false)
+                                   bool includeSameVersion = false, Action<string>? log = null)
     {
         string version, releaseDate, downloadUrl, sha256;
         List<string> changelog;
         bool mandatory;
         long size = 0;
 
+        // 只记日志、不改返回值：调用方照旧按 null 处理
+        UpdateOffer? Reject(string why)
+        {
+            log?.Invoke($"[更新] {channel} 通道被忽略：{why}");
+            return null;
+        }
+
         switch (block)
         {
             case RemoteChannel app:
-                if (string.IsNullOrWhiteSpace(app.Version)) return null;
+                if (string.IsNullOrWhiteSpace(app.Version)) return Reject("远端没有写 version");
                 version = app.Version.Trim();
                 releaseDate = app.ReleaseDate ?? "";
                 downloadUrl = app.DownloadUrl ?? "";
@@ -240,7 +261,7 @@ public sealed class UpdateService
                 break;
 
             case RemoteResourceChannel res:
-                if (string.IsNullOrWhiteSpace(res.Version)) return null;
+                if (string.IsNullOrWhiteSpace(res.Version)) return Reject("远端没有写 version");
                 version = res.Version.Trim();
                 releaseDate = res.ReleaseDate ?? "";
                 downloadUrl = res.DownloadUrl ?? "";
@@ -250,19 +271,21 @@ public sealed class UpdateService
                 break;
 
             default:
+                // 这个通道压根没写（beta 块常常没有）——正常情况，不记日志
                 return null;
         }
 
-        if (!SemVer.TryParse(version, out var ver)) return null;
+        if (!SemVer.TryParse(version, out var ver)) return Reject($"版本号「{version}」不是合法版本号");
 
         if (!downloadUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
             !downloadUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-            return null;
+            return Reject($"download_url 不是 http(s) 地址：「{downloadUrl}」");
 
         // 哈希缺失/格式错 = 这条更新没法安全安装，直接不当作"有更新"
-        if (!Hashing.LooksLikeSha256(sha256)) return null;
+        if (!Hashing.LooksLikeSha256(sha256)) return Reject("sha256 缺失或不是 64 位十六进制");
 
         // 正常升级：远端必须比本机新。重装（includeSameVersion）例外 —— 同版本也要给 offer。
+        // 这条是"确实没有新版本"，不是发布配置错了，不记日志。
         if (!includeSameVersion && ver <= baseline) return null;
 
         return new UpdateOffer(kind, channel, ver, releaseDate, changelog, mandatory,
@@ -345,7 +368,7 @@ public sealed class UpdateService
         try
         {
             var urls = BuildVersionUrls(_settings.Str("update_source"));
-            var (file, _, error) = await UpdateSources.FetchAsync(urls, ct).ConfigureAwait(false);
+            var (file, _, _, error) = await UpdateSources.FetchAsync(urls, ct).ConfigureAwait(false);
             if (file is null)
             {
                 _log?.Invoke("更新器自愈放弃：拿不到 version.json（" + error + "）");
@@ -364,21 +387,30 @@ public sealed class UpdateService
 
             var bytes = await DownloadBytesAsync(block.DownloadUrl, ct).ConfigureAwait(false);
 
-            // 有 sha256 就校验：宁可补不上，也别把半个坏包解进安装目录
-            if (!string.IsNullOrWhiteSpace(block.Sha256))
+            // ★ 自愈是"往安装目录写可执行文件"的路径，必须 fail-closed：
+            //   缺 sha256 或被改成非 64 位十六进制一律放弃（与 BuildOffer 同一口径）。
+            //   旧写法"有就校验、没有照装"，等于给更新源劫持留了后门。
+            if (!Hashing.LooksLikeSha256(block.Sha256))
+            {
+                _log?.Invoke("更新器自愈放弃：version.json 没有提供完整 sha256");
+                return;
+            }
             {
                 var actual = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
-                if (!string.Equals(actual, block.Sha256.Trim(), StringComparison.OrdinalIgnoreCase))
+                if (!Hashing.Sha256Equals(block.Sha256, actual))
                 {
                     _log?.Invoke("更新器自愈放弃：更新包 sha256 不匹配");
                     return;
                 }
             }
 
-            var count = ExtractUpdaterEntries(bytes, UpdateEnvironment.InstallDir);
-            _log?.Invoke(count > 0
-                ? $"更新器自愈完成：补回 {count} 个文件"
-                : @"更新器自愈放弃：包里没有 Update\ 目录");
+            var count = ExtractUpdaterEntries(bytes, UpdateEnvironment.InstallDir, out var extractError);
+            if (count < 0)
+                _log?.Invoke("更新器自愈放弃：" + extractError);
+            else
+                _log?.Invoke(count > 0
+                    ? $"更新器自愈完成：补回 {count} 个文件"
+                    : @"更新器自愈放弃：包里没有 Update\ 目录");
         }
         catch (OperationCanceledException)
         {
@@ -390,21 +422,78 @@ public sealed class UpdateService
         }
     }
 
+    /// <summary>自愈下载上限：真实包远小于此，超出即视为异常源（zip 炸弹/劫持灌数据）。</summary>
+    const long SelfHealMaxBytes = 256L * 1024 * 1024;
+
     static async Task<byte[]> DownloadBytesAsync(string url, CancellationToken ct)
     {
+        // ★ 与提权侧 JobGuard 同口径：https 必须（回环 http 只留给本地演练）
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var u) ||
+            !(u.Scheme == Uri.UriSchemeHttps || (u.Scheme == Uri.UriSchemeHttp && u.IsLoopback)))
+            throw new InvalidOperationException("自愈下载只允许 https（或回环 http）地址：" + url);
+
         using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("ClassDailyLand2-Updater/1.0");
         using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
-        return await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+
+        // 旧写法 ReadAsByteArrayAsync 无上限：恶意/劫持源返回超大响应直接把内存打爆
+        if (response.Content.Headers.ContentLength is long len && len > SelfHealMaxBytes)
+            throw new InvalidOperationException($"更新包声称过大（{len} 字节），已拒绝");
+
+        await using var src = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var ms = new MemoryStream();
+        var buffer = new byte[81920];
+        long total = 0;
+        int n;
+        while ((n = await src.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+        {
+            total += n;
+            if (total > SelfHealMaxBytes)
+                throw new InvalidOperationException("更新包实际字节数超出上限，已中止下载");
+            ms.Write(buffer, 0, n);
+        }
+        return ms.ToArray();
     }
 
     /// <summary>
-    /// 从更新包里只解出更新器（<c>Update/</c> 下的条目）。返回补回的文件数。
+    /// 从更新包里只解出更新器（<c>Update/</c> 下的条目）。返回补回的文件数，-1 = 包不可信（error 给原因）；
+    /// 返回 -1 时安装目录保证未被改动（解包与校验全在 %Temp% 暂存目录里完成）。
     /// 兼容两种包：标准包（条目带 <c>Update/</c> 前缀）和单独的更新器包（条目是平铺的）。
+    ///
+    /// ★ 这里曾经是手写解压循环里唯一没接 <see cref="SafeRelativePath"/> 的旁路：
+    ///   <c>Update/../../evil.dll</c> 能直接写出安装目录。现在与 PayloadExtractor 同闸门：
+    ///   逐条 TryNormalize + 落盘前 IsInside 二次校验 + 条目/总解压量上限，并且整体是
+    ///   "全绿才落盘"的两段式，不再边验边写。
     /// </summary>
-    static int ExtractUpdaterEntries(byte[] zipBytes, string installDir)
+    static int ExtractUpdaterEntries(byte[] zipBytes, string installDir, out string? error)
     {
+        error = null;
+        // ★ 整包先解到 %Temp% 里的暂存目录，全部条目通过四道闸门之后才一次性搬进
+        //   安装目录的 Update\。原来 root 直接就是线上 Update\、边验边写：任何一条中途
+        //   拒绝（穿越条目 / 体积超限）都会留下"前几个文件已覆盖、后面还是旧的"的混装更新器，
+        //   而调用方读到的只是一句"整包放弃"；紧接着 CopyUpdaterToTemp 就把这个半新半旧的
+        //   目录当完好副本复制去提权运行 —— 恰恰是 fail-closed 想挡住的那一步。
+        //   顺带：包里没有 Update\ 时也不再在安装目录建出一个空 Update 文件夹。
+        var staging = Path.Combine(Path.GetTempPath(),
+            "CDL_SelfHeal-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            return ExtractAndStage(zipBytes, staging, installDir, out error);
+        }
+        finally
+        {
+            try { Directory.Delete(staging, recursive: true); } catch { /* 暂存目录残留无害 */ }
+        }
+    }
+
+    /// <summary>
+    /// 解包到暂存目录并逐条校验，全绿才拷进安装目录的 Update\。
+    /// 返回补回的文件数：0 = 包里没有 Update\ 目录，-1 = 整包不可信（此时安装目录分毫未动）。
+    /// </summary>
+    static int ExtractAndStage(byte[] zipBytes, string staging, string installDir, out string? error)
+    {
+        error = null;
         using var stream = new MemoryStream(zipBytes);
         using var zip = new ZipArchive(stream, ZipArchiveMode.Read);
 
@@ -420,9 +509,11 @@ public sealed class UpdateService
         var prefixed = zip.Entries.Any(e =>
             Normalize(e.FullName).StartsWith("Update/", StringComparison.OrdinalIgnoreCase));
 
-        var root = Path.Combine(installDir, UpdateEnvironment.NewUpdaterDir);
+        var root = Path.GetFullPath(staging);
         Directory.CreateDirectory(root);
 
+        const long MaxEntryBytes = 64L * 1024 * 1024;
+        long totalWritten = 0;
         var written = 0;
         foreach (var entry in zip.Entries)
         {
@@ -436,13 +527,65 @@ public sealed class UpdateService
 
             if (name.Length == 0 || name.EndsWith("/", StringComparison.Ordinal)) continue;
 
-            var dest = Path.Combine(root, name.Replace('/', Path.DirectorySeparatorChar));
-            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+            // 第一道闸：纯字符串归一化（拒 .. / 盘符 / 数据流 / 保留名）
+            if (!SafeRelativePath.TryNormalize(name, out var rel, out var why))
+            {
+                error = $"更新包里存在非法条目「{entry.FullName}」（{why}），整包放弃";
+                return -1;
+            }
 
-            using var src = entry.Open();
-            using var dst = File.Create(dest);
-            src.CopyTo(dst);
-            written++;
+            // 第二道闸：拼接后的绝对路径必须仍在 Update\ 之内
+            var dest = Path.GetFullPath(Path.Combine(root, rel.Replace('/', Path.DirectorySeparatorChar)));
+            if (!SafeRelativePath.IsInside(root, dest))
+            {
+                error = $"更新包里存在穿越条目「{entry.FullName}」，整包放弃";
+                return -1;
+            }
+
+            // zip 炸弹防护：单条目与总量上限
+            if (entry.Length > MaxEntryBytes || totalWritten + entry.Length > SelfHealMaxBytes)
+            {
+                error = $"更新包条目「{entry.FullName}」解压体积超限，整包放弃";
+                return -1;
+            }
+
+            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+            using (var src = entry.Open())
+            using (var dst = File.Create(dest))
+            {
+                src.CopyTo(dst);
+                totalWritten += dst.Length;   // 用实际落盘字节数（entry.Length 是头部声明值，可被伪造）
+                written++;
+
+                // 声明值造假时（头部写小、实际解压巨大）在落盘后立刻截断判定
+                if (dst.Length > MaxEntryBytes || totalWritten > SelfHealMaxBytes)
+                {
+                    error = $"更新包条目「{entry.FullName}」实际解压体积超限，整包放弃";
+                    return -1;
+                }
+            }
+        }
+
+        if (written == 0) return 0;   // 包里没有 Update\：安装目录一个字节都不碰
+
+        // ── 整包已验完，这时才允许往线上 Update\ 写 ──
+        var live = Path.GetFullPath(Path.Combine(installDir, UpdateEnvironment.NewUpdaterDir));
+        try
+        {
+            Directory.CreateDirectory(live);
+            foreach (var file in Directory.GetFiles(root, "*", SearchOption.AllDirectories))
+            {
+                var target = Path.GetFullPath(Path.Combine(live, Path.GetRelativePath(root, file)));
+                if (!SafeRelativePath.IsInside(live, target))   // 暂存目录里也不该出现穿越名
+                    throw new IOException("暂存目录里存在异常条目：" + file);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.Copy(file, target, overwrite: true);
+            }
+        }
+        catch (Exception ex)
+        {
+            error = "把更新器写进安装目录失败：" + ex.Message;
+            return -1;
         }
 
         return written;
@@ -600,17 +743,17 @@ public sealed class UpdateService
     /// <summary>
     /// 重新安装最新版本：**不比较版本号**，把最新的包重新下载并替换一遍。
     /// 给"程序文件疑似损坏 / 更新到一半断了 / 想要干净文件"的自救用 —— 正常升级别走这里。
-    /// 每次都会重新拉一次 version.json（不复用上次检查留在内存里的结果）；两个源都不可达就失败。
+    /// 手里没有 offer 时会先检查一次；两个源都不可达就失败。
     /// </summary>
     public async Task<UpdateLaunchResult> ReinstallLatestAsync(CancellationToken ct = default)
     {
-        // ★ 无条件重新拉 version.json。
-        //   原来这里先看 Status.App —— 那是**上一次检查时解析出来的** version.json，
-        //   可能已经是几小时前的（远端换了包 / 改了 sha256 / 撤了版本都不知道）。
-        //   重装本来就发生在"程序不对劲"的时候，绝不能再拿一份旧快照去装。
-        _log?.Invoke("[重装] 重新拉一次 version.json（forceOffer：同版本也给 offer，不复用上次结果）");
-        var status = await CheckAsync(silent: false, ct: ct, forceOffer: true).ConfigureAwait(false);
-        var offer = status.App;
+        var offer = Status.App;
+        if (offer is null)
+        {
+            _log?.Invoke("[重装] 手里没有版本信息，先检查一次（forceOffer：同版本也给 offer）");
+            var status = await CheckAsync(silent: false, ct: ct, forceOffer: true).ConfigureAwait(false);
+            offer = status.App;
+        }
 
         if (offer is null)
             return UpdateLaunchResult.Fail("没能获取最新版本信息（检查失败或更新源上没有可用的包），无法重装");
@@ -643,8 +786,9 @@ public sealed class UpdateService
         //   所以：有资源包待装、或 offer 里带着**另一个**备用地址时，老老实实走 job.json 路径。
         //
         //   ★ 判断的是「有没有额外备用地址要带」，不是「缺不缺备用地址」。
-        //     上一版写反了（IsNullOrWhiteSpace 为 true 才算需要），而 BuildOffer 目前恒传 ""，
-        //     条件恒成立 → 快速路径整段变成死代码，预复制白做，每次「立即更新」都多等一下网络。
+        //     **目前 BuildOffer 恒传 ""，所以这条护栏不会触发**（快速路径正常生效）：
+        //     备用地址是慢路径里现查另一源的 version.json 得到的（见下面第 2 步），
+        //     查之前无从得知，留这个判断是为了将来把备用地址前移到 offer 里时自动生效。
         var pendingResources = Status.Resources is { } pendingRes &&
                                pendingRes.Version > SemVer.ParseOrZero(_settings.Str("resources_version"));
         var hasSeparateFallback = !string.IsNullOrWhiteSpace(offer.DownloadUrlFallback) &&

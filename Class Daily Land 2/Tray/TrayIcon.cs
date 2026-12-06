@@ -18,11 +18,9 @@ public sealed class TrayIcon : IDisposable
 
     bool _mainChecked;
     bool _islandChecked;
-    bool _subChecked;
 
     public event Action<bool>? MainToggled;
     public event Action<bool>? IslandToggled;
-    public event Action<bool>? SubToggled;
     public event Action? SettingsRequested;
 
     /// <summary>托盘「检查更新」。</summary>
@@ -110,23 +108,6 @@ public sealed class TrayIcon : IDisposable
             IslandToggled?.Invoke(false);
         };
 
-        var miSub = new MenuItem
-        {
-            Header = "显示副岛",
-            IsCheckable = true,
-            IsChecked = _subChecked,
-        };
-        miSub.Checked += (_, _) =>
-        {
-            _subChecked = true;
-            SubToggled?.Invoke(true);
-        };
-        miSub.Unchecked += (_, _) =>
-        {
-            _subChecked = false;
-            SubToggled?.Invoke(false);
-        };
-
         // 检查更新：有新版本时把版本号写进文案，用户不点也知道
         var updateLabel = "检查更新";
         try
@@ -177,7 +158,6 @@ public sealed class TrayIcon : IDisposable
         var menu = new ContextMenu();
         menu.Items.Add(miMain);
         menu.Items.Add(miIsland);
-        menu.Items.Add(miSub);
         if (pluginItems.Count > 0)
         {
             menu.Items.Add(new Separator());
@@ -217,11 +197,10 @@ public sealed class TrayIcon : IDisposable
         return System.Drawing.SystemIcons.Application;
     }
 
-    public void SetChecks(bool main, bool island, bool sub)
+    public void SetChecks(bool main, bool island)
     {
         _mainChecked = main;
         _islandChecked = island;
-        _subChecked = sub;
     }
 
     /// <summary>

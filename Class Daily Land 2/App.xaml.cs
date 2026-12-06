@@ -35,13 +35,6 @@ public partial class App : Application
             Shutdown();
             return;
         }
-        if (args.Length > 0 && string.Equals(args[0], "--watchdog-worker", StringComparison.OrdinalIgnoreCase))
-        {
-            // 看门狗观察进程：安静地挂着，被杀掉才有价值
-            Diagnostics.WatchdogWorker.Run();
-            Shutdown();
-            return;
-        }
         if (args.Length > 0 && string.Equals(args[0], "--reinstall-latest", StringComparison.OrdinalIgnoreCase))
         {
             // 无头重装：报信窗的「重新安装」在主程序已经不可信时走这里。
@@ -64,14 +57,18 @@ public partial class App : Application
 
         // 非 initialOwnership：构造不阻塞；用 WaitOne(0) 立即探测
         var mutex = new Mutex(false, MutexName, out _);
-        bool acquired;
-        try
+        var allowMulti = Environment.GetEnvironmentVariable("CDL_ALLOW_MULTI") == "1";
+        bool acquired = allowMulti;
+        if (!allowMulti)
         {
-            acquired = mutex.WaitOne(TimeSpan.Zero);
-        }
-        catch (AbandonedMutexException)
-        {
-            acquired = true;   // 前一实例异常结束，视为拿到锁
+            try
+            {
+                acquired = mutex.WaitOne(TimeSpan.Zero);
+            }
+            catch (AbandonedMutexException)
+            {
+                acquired = true;   // 前一实例异常结束，视为拿到锁
+            }
         }
 
         // 重启场景：旧实例还在收尾（几秒内就会退出），等它释放锁，而不是把它唤醒
@@ -102,9 +99,7 @@ public partial class App : Application
         {
             DispatcherUnhandledException += (_, de) =>
             {
-                // 渲染/定时器异常不应让整个应用消失。
-                // 但也不能只写日志就完事：用户看到的会是"点了没反应"，所以统一弹一次报错窗
-                // （窗口里能导出日志 —— 那比让他截个图有用得多）。
+                // 渲染/定时器异常不应让整个应用消失：标记已处理，只写日志 + 发通知。
                 de.Handled = true;
 
                 // ★ 收尾阶段（系统关机 / 注销 / 退出中）：窗口、托盘、岛都在被拆，
@@ -116,7 +111,10 @@ public partial class App : Application
                     return;
                 }
 
-                Views.Dialogs.ErrorReportWindow.Report("未处理异常", de.Exception.Message, de.Exception);
+                // 不再弹报错窗（用户要求）：日志照写，只发一条约 5 秒的系统通知，
+                // 别把整块屏幕挡在错误框前面。系统通知发不出去时静默降级，不影响运行。
+                WriteCrashLog(de.Exception);
+                NotifyUnhandled(de.Exception);
             };
 
             controller.Startup();
@@ -145,8 +143,28 @@ public partial class App : Application
         }
     }
 
-    protected override void OnExit(ExitEventArgs e)
+    /// <summary>
+    /// 未处理异常：写日志 + 一条约 5 秒的 Windows 通知（走系统 Toast，发不出去退回托盘气泡）。
+    /// 用户明确要求不要再弹报错窗 —— 错误框会挡在屏幕前，而且多数时候用户只想继续用。
+    /// </summary>
+    void NotifyUnhandled(Exception ex)
     {
+        try
+        {
+            var text = $"{ex.GetType().Name}：{ex.Message}";
+            if (text.Length > 140) text = text[..140] + "…";
+            var body = "程序遇到问题，已写入日志。" + Environment.NewLine + text;
+            if (Controller?.Tray is { } tray)
+            {
+                tray.Balloon("班级日常", body, 5);
+                return;
+            }
+            ClassDailyLand2.App.Tray.ToastService.Show("班级日常", body);
+        }
+        catch { /* 通知通道本身出错也不能再抛第二次 */ }
+    }
+
+    protected override void OnExit(ExitEventArgs e)    {
         _wakeRegistration?.Unregister(null);
         _wakeEvent?.Dispose();      // 进程要走了，这时才可以放掉命名事件
         Controller?.Shutdown();

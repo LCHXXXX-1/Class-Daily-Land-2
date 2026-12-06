@@ -45,9 +45,6 @@ public sealed class AppController
     public DataPaths Paths { get; private set; } = null!;
     public Logger Log { get; private set; } = null!;
 
-    /// <summary>看门狗观察进程（开发者选项触发）。挂在字段上防止 GC 回收掉事件。</summary>
-    ClassDailyLand2.App.Diagnostics.ProcessWatchdog? _watchdog;
-
     public SettingsManager Settings { get; private set; } = null!;
     public ScheduleManager Schedule { get; private set; } = null!;
     public HomeworkManager Homework { get; private set; } = null!;
@@ -60,8 +57,10 @@ public sealed class AppController
 
     public MainBoardWindow? Main { get; private set; }
     public DynamicIslandWindow? Island { get; private set; }
-    public SubIslandWindow? SubIsland { get; private set; }
     public TrayIcon? Tray { get; private set; }
+
+    /// <summary>防挡守卫（v4）：拖动避让 / 标题栏重叠沉底 / 最大化缩回紧凑。</summary>
+    IslandGuard? _islandGuard;
 
     /// <summary>插件宿主。窗口只通过它的注册表取内容，不直接碰插件实例。</summary>
     public PluginManager Plugins { get; private set; } = null!;
@@ -242,9 +241,6 @@ public sealed class AppController
         Settings.Load();
         Log.Step("启动", $"设置加载完成（被修正 {Settings.RepairedKeys.Count} 项）", sw.ElapsedMilliseconds);
 
-        // 慢帧探针（诊断）：要读开发者选项，所以必须等设置加载完再决定挂不挂
-        Views.GpuAccel.EnableFrameProbe(Settings.Bool("developer_mode"));
-
         // 内存日志上限（500~3000）跟着设置走，用户在日志页改完立刻生效
         Log.Capacity = Settings.Int("log_max_lines");
         Log.Step("启动", $"日志上限 {Log.Capacity} 行");
@@ -266,11 +262,7 @@ public sealed class AppController
         // 每次作业落盘（Changed 在 Save 里触发）都写一份当日快照；保留天数从 settings.json 读。
         // 订阅放在 Load 之前：首次运行 homework.json 由 Load 里的 Save 生成时也能留下快照。
         HomeworkHistory = new HomeworkHistoryManager(Paths, () => Settings.Int("homework_history_days"));
-        Homework.Changed += (_, _) =>
-        {
-            HomeworkHistory.SaveSnapshot(Homework.Items);
-            if (HomeworkHistory.LastError is { } error) Log?.Warn(error);
-        };
+        Homework.Changed += (_, _) => QueueHomeworkSnapshot();
         sw.Restart();
         Homework.Load();
         Log.Step("启动", $"作业加载完成（{Homework.Items.Count} 项）", sw.ElapsedMilliseconds);
@@ -334,17 +326,12 @@ public sealed class AppController
 
         Main = new MainBoardWindow();
         Island = new DynamicIslandWindow();
-        SubIsland = new SubIslandWindow();
         Panels = new IslandPanelHost(this);
 
         Main.BindManagers(Homework, Duty);
         Main.ApplySettings(Settings);
         Island.ApplySettings(Settings);
-        SubIsland.ApplySettings(Settings);
-        SubIsland.SetProvider(PickSubIslandContent);
-        // 先跑一遍让 _subIslandOwner 有个初值：主窗区块"要不要放天气"依赖它，
-        // 而主窗可能在第一次副岛 tick 之前就被要求刷新
-        PickSubIslandContent();   // 插件优先，没插件时用内置内容源
+        _islandGuard = new IslandGuard(Island, Settings);
 
         WireEvents();
         WireWindows();
@@ -381,8 +368,9 @@ public sealed class AppController
 
         if (Paths.UsedFallback) Tray?.Balloon("数据目录已回退", Paths.FallbackNotice ?? "");
 
-        // 启动自动检查更新：延迟 3 秒后检查，有 App 更新就弹置顶窗口；所有异常都必须落日志。
-        StartAutoUpdateCheck();
+        // 启动自动检查更新：受「设置 → 通用 → 启动时检查更新」控制（该项默认关）。
+        // 关掉时启动阶段完全不连网，也不弹窗；手动「检查更新」照常可用。
+        if (Settings.Bool("check_update_on_startup")) StartAutoUpdateCheck();
     }
 
     void SyncRemindersIntoSchedule()
@@ -418,6 +406,60 @@ public sealed class AppController
         // 这里原来还挂了一句 Main?.RefreshAll()，两边同时订阅 = 一次变更刷两遍。
     }
 
+    // ————————————————————— 作业历史快照（后台写） —————————————————————
+
+    readonly object _snapshotGate = new();
+    List<HomeworkItem>? _snapshotPending;
+    bool _snapshotRunning;
+
+    /// <summary>
+    /// 作业一变就排一次当日快照。
+    ///
+    /// <para>★ 拷贝必须在 UI 线程做（<c>Homework.Items</c> 会被后续编辑就地改，后台枚举会撞
+    /// "集合已修改"），写盘则放到后台：这是每次增删改都会触发的 IO，数据目录在 OneDrive 上时
+    /// 单次可达几十毫秒，留在 UI 线程就是明摆着的掉帧。</para>
+    /// <para>同一时刻只跑一个搬运工：多次改动合并成"最后一份"，既保序又不会堆积任务。</para>
+    /// </summary>
+    void QueueHomeworkSnapshot()
+    {
+        lock (_snapshotGate)
+        {
+            _snapshotPending = Homework.Items.ToList();
+            if (_snapshotRunning) return;      // 已有一轮在跑，它会顺手把这次也写掉
+            _snapshotRunning = true;
+        }
+        _ = Task.Run(DrainHomeworkSnapshots);
+    }
+
+    void DrainHomeworkSnapshots()
+    {
+        while (true)
+        {
+            List<HomeworkItem>? batch;
+            lock (_snapshotGate)
+            {
+                batch = _snapshotPending;
+                _snapshotPending = null;
+                if (batch is null)
+                {
+                    _snapshotRunning = false;
+                    return;
+                }
+            }
+
+            try
+            {
+                HomeworkHistory.SaveSnapshot(batch);
+                if (HomeworkHistory.LastError is { } error) Log?.Warn(error);
+            }
+            catch (Exception ex)
+            {
+                // 历史归档是附属数据：失败只记日志，绝不影响作业本身
+                Log?.Warn("作业历史快照失败：" + ex.Message);
+            }
+        }
+    }
+
     /// <summary>
     /// 课表保存后，把「选了某一节课」的作业提交时间按当前课表重算一遍。
     /// 只动 due_kind=period 且记录了节次下标的条目；自定义 / 补交 / 不交不受影响。
@@ -441,13 +483,12 @@ public sealed class AppController
 
     void WireWindows()
     {
-        if (Island is null || Main is null || SubIsland is null) return;
+        if (Island is null || Main is null) return;
 
         Island.Clicked += OnIslandClicked;
+        Island.PullDownRequested += OnIslandPullDown;
         Island.MediaPlayPauseRequested += () => Audio.TogglePlayPause();
         Island.MediaExpandRequested += ToggleMediaCard;
-        Island.IslandStateChanged += state => SubIsland.SetMainIslandVisible(
-            state is IslandState.Compact or IslandState.Countdown or IslandState.Alert);
 
         Main.PrevDutyRequested += () => { Duty.Prev(); Tick(); };
         Main.NextDutyRequested += () => { Duty.Next(); Tick(); };
@@ -506,18 +547,26 @@ public sealed class AppController
             // 写入新标记要先于上报：如果这次又崩，下次还能接着报
             WriteRunningMarker();
 
-            // 报告走独立进程：就算主程序随后再挂，窗口和日志也都活了下来
-            Views.Dialogs.ErrorReportWindow.Report(
-                "上次异常退出",
-                "上一次运行没有正常关闭就结束了（可能是崩溃、断电或被强制结束）。" +
-                "日志里最后几行是当时的现场，可以导出后反馈。", null, "系统 · 启动检查",
-                ErrorCodes.UnexpectedExit);
+            // 不再弹「异常退出」报错窗（用户要求）：写日志 + 一条约 5 秒的系统通知即可。
+            // 启动阶段托盘还没建好，所以直接走 ToastService（静态、随时可发）。
+            NotifyQuietly("班级日常", "上次运行没有正常关闭（崩溃、断电或被强制结束），已记录日志。本次不影响使用。");
         }
         catch (Exception ex)
         {
             Log?.Warn("[异常退出] 检测失败：" + ex.Message);
             try { WriteRunningMarker(); } catch { }
         }
+    }
+
+    /// <summary>一条约 5 秒的 Windows 通知；托盘未就绪时直接走系统 Toast。绝不抛异常。</summary>
+    void NotifyQuietly(string title, string text, int seconds = 5)
+    {
+        try
+        {
+            if (Tray is { } tray) tray.Balloon(title, text, seconds);
+            else ClassDailyLand2.App.Tray.ToastService.Show(title, text);
+        }
+        catch { /* 通知发不出去不能影响主流程 */ }
     }
 
     /// <summary>
@@ -620,19 +669,10 @@ public sealed class AppController
     {
         Log.Warn("[看门狗] 主窗口进程被强制结束：程序未走正常关闭流程，运行标记保留，下次启动会补报 ESY4003");
 
-        // 顺序很重要：先把报告写盘、报信进程拉起来，再结束自己 —— 反了窗口就跟主程序一起没了
-        Views.Dialogs.ErrorReportWindow.Report(
-            "主窗口被强制结束",
-            "主窗口进程已被强制结束，程序没有走正常关闭流程。",
-            null, "系统 · 进程看门狗", ErrorCodes.ProcessTerminated);
-
-        // 给报信进程 1.5 秒拉起窗口，然后结束自己（Exit 不走 WPF 正常关闭 → 标记保留）
+        // 先发一条 Windows 通知（约 5 秒），不再拉起报错窗进程；
+        // 然后结束自己（Exit 不走 WPF 正常关闭 → 标记保留）
+        NotifyQuietly("班级日常", "主窗口进程被强制结束，程序没有走正常关闭流程。", 5);
         Task.Delay(1500).ContinueWith(_ => Environment.Exit(1));
-    }
-
-    static string SafePid(System.Diagnostics.Process process)
-    {
-        try { return process.Id.ToString(); } catch { return "?"; }
     }
 
     /// <summary>
@@ -686,7 +726,6 @@ public sealed class AppController
         if (Tray is null) return;
         Tray.MainToggled += on => Settings.Set("show_main_window", on);
         Tray.IslandToggled += on => Settings.Set("show_island", on);
-        Tray.SubToggled += on => Settings.Set("show_sub_island", on);
         Tray.SettingsRequested += ShowSettings;
         Tray.CheckUpdateRequested += () =>
         {
@@ -762,14 +801,18 @@ public sealed class AppController
 
     void SyncTrayChecks() => Tray?.SetChecks(
         Settings.Bool("show_main_window"),
-        Settings.Bool("show_island"),
-        Settings.Bool("show_sub_island"));
+        Settings.Bool("show_island"));
 
     // ————————————————————— 每秒 tick —————————————————————
 
     void Tick()
     {
-        if (Island is null || Main is null || SubIsland is null) return;
+        if (Island is null || Main is null) return;
+
+        // 分段计时（见 [tick] 慢帧日志）：灵动岛动画每秒都在合成，tick 里任何一段
+        // 拖了几十毫秒就是一次可见掉帧 —— 光看 [帧] 记录定位不到是谁，这里拆开记。
+        var swTick = System.Diagnostics.Stopwatch.StartNew();
+        long tCompute = 0, tInteg = 0, tIsland = 0, tMain = 0, tPlugins = 0;
 
         var showIsland = Settings.Bool("show_island");
         if (showIsland && !Island.IsVisible) Island.Show();
@@ -781,12 +824,14 @@ public sealed class AppController
         // 演示期间状态来自模拟时钟；平时就是真实课表
         var status = _demoProvider is not null ? _demoProvider(DemoClock) : Schedule.Compute(now);
         CurrentStatus = status;
+        tCompute = swTick.ElapsedMilliseconds;
 
         // 内置集成每秒跑一次：媒体决定片段，天气负责定位/实况，灾害预警决定是否红条接管
         Audio.Tick(status.IsOngoing);
         Weather?.Tick();     // 可能同步完成定位 → 立刻触发 LocationChanged → Disaster.ApplySettings
         Weather?.Flush();    // 定位/实况变了就落一次盘（没变是空操作）
         Disaster.Tick();
+        tInteg = swTick.ElapsedMilliseconds;
 
         var emergency = Disaster.Emergency;
         var media = Audio.Display;
@@ -806,24 +851,37 @@ public sealed class AppController
             Visible: showIsland,
             Badge: GetPluginIslandBadge(),
             Media: media,
-            Emergency: emergency);
+            Emergency: emergency,
+            Widgets: BuildIslandWidgets(),
+            WidgetFontSize: Settings.Int("island_widget_font"),
+            CoreFontSize: Settings.Int("island_core_font"));
 
         _demoInput = islandInput;      // 演示帧复用这份模板，只换状态与文案
         Island.Update(islandInput);
+        tIsland = swTick.ElapsedMilliseconds;
 
-        SubIsland.Tick(Island.RightEdgeDip, Island.TopDip, status);
         // 主窗的插件区块/徽标可能是动态的（倒计时、天气…），每秒给一次机会；
         // RefreshPluginContent 内部比内容签名，没变就直接返回。
         Main.RefreshPluginContent();
+        tMain = swTick.ElapsedMilliseconds;
 
         // 作业提交时间不再置顶/沉底，到点也不弹通知（手动输入框只做截止标注），看门狗已撤
 
         // 每秒把快照推给插件（插件在自己的回调里读，不再各自去摸 Manager）
         Plugins.RaiseTick(BuildSnapshot(status, text));
+        tPlugins = swTick.ElapsedMilliseconds;
 
         DetectEdges(status);
         _last = status;
         _firstTick = false;
+
+        // 阈值 40ms：60Hz 下一帧才 16.7ms，一次慢 tick 至少吃掉两帧，用户看得见
+        if (swTick.ElapsedMilliseconds >= 40)
+            // INFO 而非 WARN：WARN 会就地同步冲刷整个日志队列（数据目录在同步盘上时更慢），
+            // 而这行是在卡顿刚发生的 UI 线程里打的 —— 诊断本身不该再补一刀。
+            Log?.Info($"[tick] 慢帧 {swTick.ElapsedMilliseconds}ms：" +
+                      $"课表 {tCompute}，集成 {tInteg - tCompute}，岛 {tIsland - tInteg}，" +
+                      $"主窗 {tMain - tIsland}，插件 {tPlugins - tMain}（收尾 {swTick.ElapsedMilliseconds - tPlugins}）");
     }
 
     /// <summary>上课瞬间弹「上课了！」（绿字），下课瞬间弹「下课了！」（白字）。</summary>
@@ -856,8 +914,23 @@ public sealed class AppController
     void OnSettingsChanged(SettingsChangedEventArgs e)
     {
         Log?.Trace($"[设置分发] 生效键：{string.Join(", ", e.Keys)}");
+
+        // 深浅色与配色主题经常一起变（恢复默认 / 切整套配色）：ThemeService.Apply 内部
+        // 本来就会按当前配色重算强调色，所以先把配色"只记不算"，再让 Apply 一次算完 ——
+        // 否则整窗口会先按旧配色刷一遍、再按新配色刷一遍。
+        var themeChanged = e.Keys.Contains("theme");
+        var colorChanged = e.Keys.Contains("color_theme");
+        if (themeChanged && colorChanged)
+        {
+            ThemeService.SetColorThemeWithoutRefresh(Settings.Str("color_theme"));
+            ThemeService.Apply(Settings.Str("theme"));
+        }
+
         foreach (var key in e.Keys)
         {
+            // 上面合并处理过了，别再来第二遍
+            if (colorChanged && themeChanged && key is "theme" or "color_theme") continue;
+
             switch (key)
             {
                 case "theme":
@@ -888,7 +961,7 @@ public sealed class AppController
 
         Main?.ApplySettings(Settings);
         Island?.ApplySettings(Settings);
-        SubIsland?.ApplySettings(Settings);
+        _islandGuard?.ApplySettings();
         // 新设置中心的 VM 自己订阅了 SettingsChanged，外部改动按属性名精确回刷，这里不用再做整页重建
         SyncTrayChecks();
 
@@ -961,71 +1034,57 @@ public sealed class AppController
         Now: DateTime.Now.AddSeconds(Schedule.OffsetSeconds));
 
     /// <summary>
-    /// 副岛内容的归属（"disaster-quake" / "disaster-weather" / "plugin" / "media" /
-    /// "weather" / "course" / null）。**主窗区块要不要放天气就看它** ——
-    /// <c>SubIsland.Tick</c> 每秒先跑、<c>Main.RefreshPluginContent</c> 后跑，
-    /// 所以主窗读到的一定是本秒刚算出来的判定，不会差一帧。
-    /// </summary>
-    string? _subIslandOwner;
-
-    /// <summary>
-    /// 副岛内容：灾害 &gt; 插件 &gt; 媒体 &gt; 实时天气 &gt; 内置当前课程。
-    ///
-    /// <para>这个顺序不是随手排的：地震红条与气象预警必须能抢占（用户定的规则是
-    /// 「有天气预警就让天气去作业窗口」）；插件是用户显式装的，压过内置内容；
-    /// 天气排在内置课程之前 —— 副岛默认就该显示天气，课程在主岛上还有。</para>
-    /// </summary>
-    SubIslandContent? PickSubIslandContent()
-    {
-        if (Disaster?.QuakeSubIsland is { } q)
-            return SetOwner("disaster-quake", new SubIslandContent(q.Title, q.Value, q.Progress));
-
-        if (Disaster?.WeatherSubIsland is { } w)
-            return SetOwner("disaster-weather", new SubIslandContent(w.Title, w.Value, w.Progress));
-
-        if (Plugins?.Registry.SubIsland() is { } p)
-            return SetOwner("plugin", new SubIslandContent(p.Title, p.Value, p.Progress));
-
-        if (Audio?.SubIsland is { } a)
-            return SetOwner("media", new SubIslandContent(a.Title, a.Value, 0));
-
-        if (WeatherOnSub && Weather?.Snapshot is { } s)
-            return SetOwner("weather", new SubIslandContent(s.TempText, s.Text, 0, s));
-
-        return SetOwner("course", BuiltInSubIslandContent());
-    }
-
-    SubIslandContent? SetOwner(string owner, SubIslandContent? content)
-    {
-        _subIslandOwner = content is null ? null : owner;
-        return content;
-    }
-
-    /// <summary>开关选了副岛、且已经有数据（这一秒它有没有真的拿到副岛，看 <see cref="_subIslandOwner"/>）。</summary>
-    bool WeatherOnSub => Weather is { Enabled: true, ShowOn: "sub", Snapshot: not null };
-
-    /// <summary>
-    /// 天气该不该出现在**作业窗口**：选了主窗；或选了副岛却被别人抢走 ——
-    /// 气象预警挤占就是最常见的一种，这正是「预警占上去、天气挤到作业那边去」。
+    /// 天气该不该出现在**作业窗口**：选了主窗；或选了灵动岛但正被灾害预警接管 ——
+    /// 红条独占胶囊时天气小部件让位，天气挤到作业窗口去，预警过去再回来。
     /// </summary>
     bool WeatherOnBoard => Weather is { } w && w.Enabled && w.Snapshot is not null &&
-                           (w.ShowOn == "main" || (w.ShowOn == "sub" && _subIslandOwner != "weather"));
+                           (w.ShowOn == "main" || (w.ShowOn == "island" && Disaster?.Emergency is not null));
 
     /// <summary>
-    /// MVP 内置副岛内容源（无插件时兜底）。阶段 3 由插件按 Priority 竞争接管。
-    /// 每秒在 UI 线程调用，保持无 IO。
+    /// 组装岛小部件区（v4）：天气（独立开关，恒排最前）+ 用户添加的小部件
+    /// （时钟 / 日期 / 自定义文本 / 插件注册的小部件）。每秒在 UI 线程调用，保持无 IO。
+    /// Key 里带上内容签名：内容没变岛窗口就不重建视觉树（天气动画不会每秒重启）。
     /// </summary>
-    SubIslandContent? BuiltInSubIslandContent()
+    IReadOnlyList<IslandWidgetRender> BuildIslandWidgets()
     {
-        var s = CurrentStatus;
-        if (s.IsOngoing && s.DurationSec > 0)
+        var list = new List<IslandWidgetRender>();
+
+        if (Settings.Bool("island_show_weather") &&
+            Weather is { Enabled: true, ShowOn: "island", Snapshot: { } snap })
         {
-            var progress = Math.Clamp(1.0 - (double)s.RemainSec / s.DurationSec, 0, 1);
-            return new SubIslandContent(s.Course, $"剩 {Math.Max(1, s.RemainMin)} 分钟", progress);
+            var text = $"{snap.TempText} {snap.Text}";
+            // Key 只带"会影响视觉树结构"的字段（图形种类/昼夜）；温度文字变了就地换字
+            list.Add(new IslandWidgetRender($"weather:{snap.Art}:{(snap.IsDay ? "d" : "n")}", text, IsWeather: true, Weather: snap));
         }
-        if (s.IsUpcoming)
-            return new SubIslandContent("下节", $"{s.Course} · {Math.Max(1, s.UntilMin)} 分钟后", 0);
-        return null;   // 假期 / 无课 / 已放学：不显示（假期时主岛会显示假期名）
+
+        var now = DateTime.Now.AddSeconds(Schedule.OffsetSeconds);
+        foreach (var w in IslandWidgetStore.Parse(Settings.Str("island_widgets")))
+        {
+            switch (w.Type)
+            {
+                case IslandWidget.DateTimeKind:
+                    var (dtMode, dtPrecision) = DateTimeWidget.ParseRef(w.Ref);
+                    // Key 带 Ref：改「显示内容 / 精度」会重建这一格；到分时每分钟、到秒时每秒只就地换字
+                    list.Add(new IslandWidgetRender(w.Id + ":" + w.Ref,
+                        DateTimeWidget.Text(dtMode, dtPrecision, now)));
+                    break;
+                case IslandWidget.Countdown:
+                    var (cKind, cTarget) = Countdown.Parse(w.Ref, now);
+                    var cLabel = Countdown.Label(cKind, w.Text);
+                    // Key 带 Ref：改类别/改时间会重建这一格；每秒变化的只是文字，就地换
+                    list.Add(new IslandWidgetRender(w.Id + ":" + w.Ref, Countdown.Text(cKind, cLabel, cTarget, now)));
+                    break;
+                case IslandWidget.TextKind:
+                    list.Add(new IslandWidgetRender(w.Id, w.Text));
+                    break;
+                case IslandWidget.Plugin:
+                    // 插件被卸载/禁用时求值为 null：这一秒跳过（配置保留，装回来自动恢复）
+                    if (Plugins?.Registry.IslandWidgetValue(w.Ref) is { } val)
+                        list.Add(new IslandWidgetRender(w.Id, val.Text));
+                    break;
+            }
+        }
+        return list;
     }
 
     // ————————————————————— 窗口与编辑器入口 —————————————————————
@@ -1219,10 +1278,26 @@ public sealed class AppController
             return;
         }
 
-        // 先通知插件（它们可能想在面板展开前更新内容），再展开/收起「今日课程」面板
+        // 面板已经展开时，点岛 = 收起面板（不能又渐隐 3 秒，否则"关面板"会把岛一起点没了）
+        if (Panels.IsOpen)
+        {
+            Panels.Collapse();
+            return;
+        }
+
         try { Plugins?.RaiseIslandClicked(); }
         catch (Exception ex) { Log?.Warn("通知插件岛点击失败: " + ex.Message); }
 
+        // v4 防误触：单击不再开面板，而是渐隐 + 点击穿透 3 秒，
+        // 让岛挡住的地方能被点到，到点自动恢复。面板改由「按住下拉」唤出（快滑也算）。
+        if (Settings.Bool("island_click_fade"))
+            Island?.FadeForClick();
+    }
+
+    /// <summary>长按岛后向下拖：展开/收起下拉面板（v4 起面板的唯一入口）。</summary>
+    void OnIslandPullDown()
+    {
+        // 下拉只是开合面板，不再顺带冒充"岛被点击"通知插件（旧版遗留，会让插件收到两次）
         Panels.Toggle();
     }
 
@@ -1305,11 +1380,12 @@ public sealed class AppController
 
     /// <summary>
     /// 关于页「检查更新」按钮。状态变化由 <see cref="UpdateService.StatusChanged"/> 播给 UI。
+    /// 带 userInitiated：用户主动问就要如实回答，不受「稍后再说」的跳过记录影响。
     /// </summary>
     public void CheckForUpdate()
     {
         if (Updates is null) return;
-        Watch(Updates.CheckAsync(silent: false), "检查更新");
+        Watch(Updates.CheckAsync(silent: false, userInitiated: true), "检查更新");
     }
 
     /// <summary>更新器只允许拉起一次：连点两次会变成两个更新器抢着替换同一批文件。</summary>
@@ -1379,7 +1455,6 @@ public sealed class AppController
         HideTracked(_homeworkEditor);
         HideTracked(_rollCall);
         HideTracked(_mediaCard);
-        HideTracked(SubIsland);
         HideTracked(Island);
         HideTracked(Main);
     }
@@ -1490,11 +1565,19 @@ public sealed class AppController
     /// <summary>
     /// 系统关机 / 重启 / 注销的前置处理（SessionEnding，进程被杀之前唯一还能干净做事的时刻）：
     /// 停掉每秒 Tick 与动画计时器、落盘设置/课表、清运行标记。
-    /// 若用户最终取消了关机（会话没结束），3 秒后自动恢复运行。
+    ///
+    /// <para>★ 关机是**可以被别的程序否决**的，所以这里停掉的每一样，3 秒后的 revive 都必须
+    /// 原样恢复 —— 上一版只恢复了 <c>_tick</c>，结果是"取消一次关机"之后：SMTC 桥永久停摆
+    /// （媒体卡片再也不更新）、<c>_alertInFlight</c> 卡在 true（之后每次上课/下课横幅都不出）、
+    /// 演示计时器不再跑、运行标记已删（这次真崩了也不会补报 ESY4003）。</para>
     /// </summary>
     void OnSessionEnding()
     {
         IsEnding = true;
+
+        // 记住拆之前各自的状态，revive 时按原样装回去
+        var demoWasRunning = _demoProvider is not null && _demoTimer?.IsEnabled == true;
+        var alertWasInFlight = _alertInFlight;
 
         _tick.Stop();
         _alertClear?.Stop();
@@ -1506,6 +1589,7 @@ public sealed class AppController
 
         ClearRunningMarker();
         Log?.Info("[关机] 会话结束预告：已停表落盘并清运行标记");
+        try { Log?.FlushDisk(); } catch { }
 
         // 有些程序会否决这次关机：进程还活着才会走到这里 —— 恢复运行；
         // 真关机时进程已随会话结束，这个计时器根本没有下一拍。
@@ -1516,7 +1600,23 @@ public sealed class AppController
             if (!IsEnding) return;
             IsEnding = false;
             Log?.Info("[关机] 会话未结束（关机被取消），恢复运行");
+
+            // 标记重新写回：否则本次运行后续真崩了，下次启动不会报"上次异常退出"
+            try { WriteRunningMarker(); } catch { }
+
+            // 横幅：拆表时正挂着的 Alert 已经没人收了，就地复位，别让 DetectEdges 永久 early-return
+            if (alertWasInFlight)
+            {
+                _alertInFlight = false;
+                try { Island?.ClearAlert(); } catch { }
+            }
+
+            try { Audio?.ApplySettings(Settings); } catch (Exception ex) { Log?.Warn("[关机] 恢复媒体桥失败：" + ex.Message); }
+            try { if (demoWasRunning) _demoTimer?.Start(); } catch { }
+
             _tick.Start();
+            // 立刻补一拍：停表期间漏掉的状态变化（跨节课、换日、预警）当场追回来
+            try { Tick(); } catch (Exception ex) { Log?.Warn("[关机] 恢复首拍异常：" + ex.Message); }
         };
         revive.Start();
     }
@@ -1538,6 +1638,8 @@ public sealed class AppController
             Schedule.Save();
         }
         catch (Exception ex) { Log?.Error("退出前保存失败: " + ex); }
+        // 日志改成批量落盘后，退出前把队列里没写的尾巴冲掉，别丢最后几条
+        try { Log?.FlushDisk(); } catch { }
         Tray?.Dispose();
         Tray = null;
         App.Shutdown();
@@ -1642,7 +1744,6 @@ public sealed class AppController
 
         // 先把"正常关闭"该做的做了：运行标记必须清掉，否则新实例会误报"上次异常退出"
         try { Plugins?.ShutdownAll(); } catch (Exception ex) { Log?.Warn("[重启] 卸载插件失败：" + ex.Message); }
-        try { _watchdog?.Dispose(); } catch { }
         ClearRunningMarker();
 
         try
@@ -1677,9 +1778,9 @@ public sealed class AppController
         // 演示计时器是 33ms 的：不停掉的话，退出期间它还在逐帧改岛和目标，拖住 GC 与插件卸载
         try { _demoTimer?.Stop(); }
         catch { /* 退出路径不抛 */ }
-        try { Plugins?.ShutdownAll(); }
+        try { _islandGuard?.Dispose(); }
         catch { /* 退出路径不抛 */ }
-        try { _watchdog?.Dispose(); }      // 观察进程还活着就一起带走（标记为预期退出，不会报错）
+        try { Plugins?.ShutdownAll(); }
         catch { /* 退出路径不抛 */ }
         Tray?.Dispose();
         Tray = null;
@@ -1689,5 +1790,10 @@ public sealed class AppController
 
         Log?.Step("退出", "收尾完成");
         Log?.Section("进程退出");
+
+        // ★ 日志改批量落盘之后这一步是必需的：上面这些"退出 / 收尾完成 / 进程退出"是 INFO，
+        //   只进内存队列等 800ms 的后台泵 —— 而进程马上就没了，泵不会再来一拍。
+        //   表现就是 app.log 永远缺最后一段，恰好是判断"是不是干净退出"最该看的那几行。
+        try { Log?.Shutdown(); } catch { /* 收尾路径不抛 */ }
     }
 }

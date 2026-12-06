@@ -204,6 +204,9 @@ public sealed class WeekendDialog : DialogPanel
                     // 只动副本：写回发生在点「保存」时
                     if (index < _draft.AfternoonPeriods.Count) _draft.AfternoonPeriods.RemoveAt(index);
                     if (index < _draft.Courses.Count) _draft.Courses.RemoveAt(index);
+                    // ★ 课程必须跟着**文本框**一起删行：Save 是按节次序号读文本框第 i 行的，
+                    //   这里不删，删掉第 2 节后第 3 节及以后的课程全部前移一格（串课）。
+                    RemoveCourseLine(index);
                     Rebuild();
                 })));
         }
@@ -214,6 +217,19 @@ public sealed class WeekendDialog : DialogPanel
             Rebuild();
         });
         _periodRows.Children.Add(add);
+    }
+
+    /// <summary>
+    /// 节次删行时同步删课程文本框的对应行。
+    /// 文本框是唯一真源（Save 从它读课），只删 _draft.Courses 会让后面的课整体错位。
+    /// </summary>
+    void RemoveCourseLine(int index)
+    {
+        if (_courses is null) return;
+        var lines = _courses.Text.Replace("\r\n", "\n").Split('\n').ToList();
+        if (index >= lines.Count) return;   // 用户没填到那一行，无需处理
+        lines.RemoveAt(index);
+        _courses.Text = string.Join("\n", lines);
     }
 
     void Save()

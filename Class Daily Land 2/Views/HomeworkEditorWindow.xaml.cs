@@ -257,7 +257,7 @@ public partial class HomeworkEditorWindow : Window
     {
         var text = DueInput.Text.Trim();
         if (text.Length == 0) { DueHint.Text = "留空 = 不设提交时间"; return; }
-        if (HomeworkDue.TryParse(text, out var due))
+        if (HomeworkDue.TryParseForInput(text, DateTime.Now, out var due))
         {
             DueHint.Text = HomeworkDue.Describe(due, DateTime.Now) + " 提交";
             return;
@@ -328,12 +328,20 @@ public partial class HomeworkEditorWindow : Window
 
         if (string.IsNullOrWhiteSpace(content)) return;
 
-        // 提交时间：认得出时刻就按时间存 due；认不出就整句按文字存 due_label；都放行
-        var dueNote = DueInput.Text.Trim();
-        DateTime? due = dueNote.Length > 0 && HomeworkDue.TryParse(dueNote, out var parsed) ? parsed : null;
-
         // 「修改」的目标按**对象引用**找（下标会被别处的插删弄乱）；找不到就当新增
         var editing = _editingItem is not null && _hw.Items.IndexOf(_editingItem) >= 0 ? _editingItem : null;
+
+        // 提交时间：认得出时刻就按时间存 due；认不出就整句按文字存 due_label；都放行
+        // 只填时刻且已经过去（22:01 输入 22:00）时顺延到次日 —— 否则存下去就立刻"已过提交时间"
+        var dueNote = DueInput.Text.Trim();
+        DateTime? due = dueNote.Length > 0 && HomeworkDue.TryParseForInput(dueNote, DateTime.Now, out var parsed)
+            ? parsed
+            : null;
+
+        // ★ 编辑已有作业时输入框回填的就是它原来的时刻：时刻相同说明用户没动时间，
+        //   必须沿用原日期 —— 否则只改个内容，已经过期的作业会被悄悄顺延到明天。
+        if (due is not null && editing?.DueTime is { } previousTime && previousTime.TimeOfDay == due.Value.TimeOfDay)
+            due = previousTime;
 
         var previousDate = editing?.Date ?? "";
         var previousFired = editing?.DueFired ?? "";
@@ -398,7 +406,9 @@ public partial class HomeworkEditorWindow : Window
             DueName = "",
             DuePeriod = -1,
             DueKind = due is null && raw.Length == 0 ? HomeworkDueKinds.None : HomeworkDueKinds.Custom,
-            DueLabel = due is not null ? $"手动 · {HomeworkDue.Describe(due.Value, DateTime.Now)}"
+            // 有具体时刻时写**绝对**日期：这里存的是会落盘的快照串，
+            // 写「今天 22:00」第二天再打开就永远错一天了。
+            DueLabel = due is not null ? $"手动 · {due.Value:yyyy-MM-dd HH:mm}"
                        : textOnly ? raw
                        : "",
             DueFired = fired,

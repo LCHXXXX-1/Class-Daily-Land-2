@@ -4,33 +4,17 @@ using System.Globalization;
 
 namespace ClassDailyLand2.Core;
 
-/// <summary>作业在「作业区」里排在哪一段（数值越小越靠上）。</summary>
-public enum HomeworkSlot
-{
-    /// <summary>正在提交时段内（本节下课 → 下节上课）：整个科目板块顶到最前。</summary>
-    Top = 0,
-    /// <summary>正常：没设提交时间，或者提交时间还没到。</summary>
-    Normal = 1,
-    /// <summary>补交：排在正常作业之后，但还在「已过提交时间」的上面。</summary>
-    Late = 2,
-    /// <summary>最底下：提交时段已经结束（下一节课上课了），也就是「已过提交时间」。</summary>
-    Expired = 3,
-}
-
 /// <summary>
-/// 「提交时间」的全部规则，纯逻辑、不碰 UI：
+/// 「提交时间」的解析与展示规则，纯逻辑、不碰 UI：
 ///
 ///   提交时段 = [due, due_end)：
 ///     due      = 选的那节课**下课**时间
 ///     due_end  = **下一节课上课**时间（最后一节到当天 23:59）
 ///
-///   时段开始前              → 正常（按 homework.json 原顺序）
-///   时段内                  → 顶到作业区最前 + 弹一条 Windows 通知（只在开始那一刻弹）
-///   时段结束后              → 沉到最底下（「已过提交时间」），比补交/不交/自定义都低
-///   补交                    → 排在正常作业之后、已过提交时间之前
-///
-/// 排位的单位是**整个科目板块**：同一科目有几条作业时，只要其中一条还在时段内，
-/// 整个科目的板块都在最前面；所有条目都过完时段，整个板块一起沉到底。
+/// 提交时间现在**只做截止标注**：按时段置顶 / 沉底的排位与"到点弹通知"已整体取消
+/// （排位逻辑连同 <c>HomeworkDueWatcher</c> 一起移除），这里只剩：
+///   · 解析用户输入 / 课表节次 → 具体时刻；
+///   · 行尾小字（<see cref="Hint"/> / <see cref="BoardHint"/>）标注「几点截止」「已过提交时间」。
 /// </summary>
 public static class HomeworkDue
 {
@@ -64,6 +48,32 @@ public static class HomeworkDue
         // 兜底：系统区域格式（"2026/11/7 15:30" 之类）
         return DateTime.TryParse(text.Trim(), CultureInfo.CurrentCulture, DateTimeStyles.None, out value);
     }
+
+    /// <summary>
+    /// **编辑器输入专用**：解析用户填的提交时间，并把「只填了时刻、而且已经过去」的顺延到次日。
+    ///
+    /// <para>无日期格式（<c>H:m</c>）解析出来的是**今天**：晚上 22:01 输入「22:00」，
+    /// 直接存下去就会立刻显示「已过提交时间」—— 用户的本意显然是下一个 22:00。
+    /// 明确写了日期的输入（<c>2026-12-03 10:00</c>）**不顺延**，那是用户的明确意图，
+    /// 补录昨天的作业也是一种正常用法。</para>
+    /// </summary>
+    public static bool TryParseForInput(string? text, DateTime now, out DateTime value)
+    {
+        if (!TryParse(text, out value)) return false;
+        if (!IsTimeOnly(text)) return true;
+
+        // ★ 无日期输入的解析结果**日期部分是"解析那一刻的今天"**（DateTime.TryParseExact 的
+        //   规定行为，且有日期的时候才该用它的日期）——直接用会跟调用方的 now 差一天。
+        //   这里改成"now 那天的这个时刻"，再判断是否需要顺延。
+        var candidate = now.Date.Add(value.TimeOfDay);
+        if (candidate < now) candidate = candidate.AddDays(1);
+        value = candidate;
+        return true;
+    }
+
+    /// <summary>输入里没有日期分隔符 = 只填了时刻（"22:00" / "10:40:30"）。</summary>
+    static bool IsTimeOnly(string? text) =>
+        !string.IsNullOrWhiteSpace(text) && text.Trim().IndexOfAny(new[] { '-', '/', '.' }) < 0;
 
     public static string ToText(DateTime value) =>
         value.ToString(StorageFormat, CultureInfo.InvariantCulture);
@@ -167,49 +177,6 @@ public static class HomeworkDue
         return list;
     }
 
-    /// <summary>这条作业该排在哪一段。</summary>
-    public static HomeworkSlot SlotOf(HomeworkItem item, DateTime now)
-    {
-        if (item is null) return HomeworkSlot.Normal;
-        if (item.IsLate) return HomeworkSlot.Late;              // 补交：正常作业之后
-
-        var due = item.DueTime;
-        if (due is null) return HomeworkSlot.Normal;            // 没设提交时间 = 老行为
-
-        var end = item.DueEndTime;
-        if (end is not null)
-        {
-            if (now >= end.Value) return HomeworkSlot.Expired;  // 下一节上课了 → 沉底
-            if (now >= due.Value) return HomeworkSlot.Top;      // 下课到现在 → 顶到最前
-            return HomeworkSlot.Normal;                         // 还没下课
-        }
-
-        // 没有时段终点（老数据 / 自定义时间）：沿用旧规则 ——
-        // 程序亲眼看着它到点就置顶，否则过了点算过期。
-        if (item.DueFiredTime is not null)
-            return due.Value.Date == now.Date ? HomeworkSlot.Top : HomeworkSlot.Expired;
-
-        return now < due.Value ? HomeworkSlot.Normal : HomeworkSlot.Expired;
-    }
-
-    /// <summary>
-    /// 一个**科目板块**排在哪一段：取组内最靠上的那一条。
-    /// 物理有两样作业时：第 1 样在时段内 → 整块 Top；第 1 样过完、第 2 样还没到 → 整块 Normal；
-    /// 两样都过完 → 整块 Expired（沉底）。
-    /// </summary>
-    public static HomeworkSlot GroupSlot(IEnumerable<HomeworkItem> items, DateTime now)
-    {
-        var slot = HomeworkSlot.Normal;
-        var first = true;
-        foreach (var item in items)
-        {
-            var current = SlotOf(item, now);
-            if (first || current < slot) slot = current;
-            first = false;
-        }
-        return slot;
-    }
-
     /// <summary>
     /// 这条的「纯文字提交时间」（编辑作业窗手填、没解析成时刻）原文，存 due_label。
     /// 显示位置是**分组标题的括号**（「历史（不交）」这种），不占行尾小字。
@@ -225,7 +192,7 @@ public static class HomeworkDue
     public static string Hint(HomeworkItem item, DateTime now)
     {
         if (item is null) return "";
-        if (item.IsLate) return "补交 · 排最后";
+        if (item.IsLate) return "补交（仅作标记）";   // 排位已取消，不再是"排最后"
 
         var due = item.DueTime;
         if (due is null) return "";
