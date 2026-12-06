@@ -51,6 +51,19 @@ public static class Countdown
         return new DateTime(Math.Clamp(year, 2000, 2100), month, day) + StartTime;
     }
 
+    /// <summary>
+    /// 设置页「届别」下拉的可选年份：以当前年份为基准，往前 1 年、往后 8 年。
+    /// 往前留一年是为了刚考完还没删小部件的用户；往后 8 年足够覆盖整个中学阶段。
+    /// </summary>
+    public static IReadOnlyList<int> YearOptions(DateTime now, int before = 1, int after = 8)
+    {
+        var first = now.Year - Math.Max(0, before);
+        var last = now.Year + Math.Max(0, after);
+        var years = new List<int>(last - first + 1);
+        for (var y = first; y <= last; y++) years.Add(y);
+        return years;
+    }
+
     public static string MakeRef(string kind, DateTime target) =>
         $"{kind}@{target:yyyy-MM-ddTHH:mm}";
 
