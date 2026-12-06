@@ -30,6 +30,9 @@
 !README.md
 !LICENSE.md
 !Class Daily Land 2.slnx
+# 统一程序集元数据（版本从 Updates\VersionInfo.cs 读出）：缺了它，克隆下来构建出的
+# exe 会退回 1.0.0.0，文件属性与真实版本对不上。
+!Directory.Build.props
 
 # —— 白名单目录内部照样挡掉的：构建产物与本机文件 ——
 bin/

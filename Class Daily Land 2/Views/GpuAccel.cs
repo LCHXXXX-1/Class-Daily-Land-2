@@ -46,27 +46,7 @@ public static class GpuAccel
         };
 
         Logger.Current?.Info($"[GPU] 渲染层：{desc}（RenderMode=Default）");
-    }
-
-    /// <summary>
-    /// 按需开启慢帧探针（诊断用）。默认关闭：
-    /// 它挂在 <see cref="CompositionTarget.Rendering"/> 上，只要订阅着就会参与每一帧的合成节奏，
-    /// 正常使用时这笔开销没人受益。
-    /// </summary>
-    /// <param name="developerMode">设置里的开发者选项；打开时才挂。</param>
-    /// <remarks>另外可用环境变量 <c>CDL_FRAME_PROBE=1</c> 强制打开（不改设置也能抓现场）。</remarks>
-    public static void EnableFrameProbe(bool developerMode)
-    {
-        var forced = string.Equals(Environment.GetEnvironmentVariable("CDL_FRAME_PROBE"), "1",
-            StringComparison.Ordinal);
-        if (!developerMode && !forced)
-        {
-            Logger.Current?.Trace("[帧] 慢帧探针未开启（开发者选项关闭，可设 CDL_FRAME_PROBE=1 强制打开）");
-            return;
-        }
-
         StartFrameProbe();
-        Logger.Current?.Info("[帧] 慢帧探针已开启：" + (forced ? "环境变量" : "开发者选项"));
     }
 
     // ————————————————————— 慢帧探针 —————————————————————
@@ -102,7 +82,10 @@ public static class GpuAccel
             if (now - _frameLastWarn < 2000) return;
             _frameLastWarn = now;
 
-            Logger.Current?.Warn($"[帧] 掉帧 {gap}ms（连续出帧中，上一帧 {prev}ms）");
+            // ★ 用 INFO 而不是 WARN：WARN/ERROR 会把整个队列同步冲一次盘，而这一行是在
+            //   CompositionTarget.Rendering 里打的 —— 等于在测量卡顿的那一帧上再压一次磁盘 IO
+            //   （数据目录落在 OneDrive 上时尤其明显），探针自己成了卡顿源。
+            Logger.Current?.Info($"[帧] 掉帧 {gap}ms（连续出帧中，上一帧 {prev}ms）");
         };
     }
 
@@ -141,23 +124,14 @@ public static class GpuAccel
                 timer.Stop();
                 // 停下来就把缓存撤掉：位图缓存是按当前缩放栅格化的，长期留着文字会发虚
                 element.CacheMode = null;
+                // 同时把条目从静态字典里摘掉：UIElement 做 key 是强引用，
+                // 不摘的话窗口一旦销毁，整个视觉树会被这张静态表永远拖住。
+                IdleTimers.Remove(element);
             };
             IdleTimers[element] = timer;
         }
 
         timer.Stop();
         timer.Start();
-    }
-
-    /// <summary>立刻结束运动：撤掉缓存（比如列表内容要重排前）。</summary>
-    public static void EndMotion(UIElement? element)
-    {
-        if (element is null) return;
-        if (IdleTimers.TryGetValue(element, out var timer))
-        {
-            timer.Stop();
-            IdleTimers.Remove(element);
-        }
-        element.CacheMode = null;
     }
 }

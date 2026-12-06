@@ -636,7 +636,7 @@ public sealed class HomeworkEditor : UserControl
             row.Item.DueEnd = "";   // 自定义文本没有"下一节上课"，不构成提交时段
             row.Item.DueName = "";
             row.Item.DuePeriod = -1;
-            row.Item.DueLabel = $"自定义文本 · {HomeworkDue.Describe(picked, DateTime.Now)}";
+            row.Item.DueLabel = $"自定义文本 · {picked:yyyy-MM-dd HH:mm}";   // 绝对日期，避免快照串过期
             row.Item.DueFired = "";
             row.Item.Date = picked.ToString("yyyy-MM-dd");
 

@@ -5,12 +5,16 @@
 		<OutputType>WinExe</OutputType>
 		<RootNamespace>ClassDailyLand2</RootNamespace>
 		<AssemblyName>Class Daily Land 2</AssemblyName>
-		<Version>1.0</Version>
-		<AssemblyVersion>1.0.0.0</AssemblyVersion>
-		<FileVersion>1.0</FileVersion>
-		<Company>Class Daily Land 2</Company>
-		<Copyright>© 2026 Class Daily Land 2</Copyright>
-		<IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+		<!--
+		  版本号不在这里写：真源是 Updates\VersionInfo.cs 的 Version 常量，
+		  由仓库根的 Directory.Build.props 用正则读出来统一灌进
+		  Version / AssemblyVersion / FileVersion / InformationalVersion。
+		  以前这里写死 1.0，运行时却是 1.8.x —— 文件属性与真实版本对不上。
+		-->
+		<!-- AssemblyTitle 会写进 exe 的「文件说明」，别只写产品名：一句用途说明对启发式更友好 -->
+		<AssemblyTitle>Class Daily Land 2 - 班级课表与灵动岛</AssemblyTitle>
+		<Product>Class Daily Land 2</Product>
+		<Description>班级课表、作业与灵动岛的桌面小工具</Description>
 		<Nullable>enable</Nullable>
 		<ImplicitUsings>enable</ImplicitUsings>
 		<UseWPF>true</UseWPF>

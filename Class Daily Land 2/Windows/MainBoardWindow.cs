@@ -665,21 +665,6 @@ public sealed class MainBoardWindow : Window
 
     public void ApplySettings(SettingsManager s)
     {
-        // ★ 与主窗无关的设置项不该让整块板子重排。
-        //   AppController.OnSettingsChanged 对**每一个**改动的键都会调到这里
-        //   （日志上限、天气刷新间隔、插件设置、灾害阈值…），而下面的流程是：
-        //   换材质（DWM 调用）→ 重建插件区块/徽标/天气胶囊 → 两次 Measure →
-        //   两次 UpdateLayout → 重新贴边。值没变时这一整套的产出和现在一模一样，
-        //   所以先比一遍"真正影响主窗的那些键"，没变就直接返回。
-        var settingsKey = string.Join("\u0001",
-            s.Int("main_font_size"), s.Int("main_width_ratio"), s.Int("main_opacity"),
-            s.Bool("settings_acrylic"), s.Bool("settings_mica"),
-            s.Str("board_bg_mode"), s.Str("board_bg_color"), s.Str("board_bg_image"),
-            s.Bool("homework_auto_scroll"), s.Int("homework_scroll_step"),
-            s.Int("homework_scroll_pause_ms"), s.Int("homework_scroll_interval_ms"));
-        if (settingsKey == _appliedSettingsKey) return;
-        _appliedSettingsKey = settingsKey;
-
         _fontSize = Math.Clamp(s.Int("main_font_size"), 10, 34);
         _widthRatio = Math.Clamp(s.Int("main_width_ratio"), 10, 80) / 100.0;
         _opacity = Math.Clamp(s.Int("main_opacity"), 30, 100) / 100.0;
@@ -702,9 +687,6 @@ public sealed class MainBoardWindow : Window
         _stack.UpdateLayout();
         Reposition();              // 底板 padding 变了，窗口高度得跟着重算
     }
-
-    /// <summary>上次真正应用过的「主窗相关设置」签名，用来跳过无关设置引起的整窗重排。</summary>
-    string _appliedSettingsKey = "\u0000";
 
     /// <summary>
     /// 拖动滑块时的高频预览：不重建作业 DOM，只就地做字号过渡并重排。
@@ -1208,6 +1190,21 @@ public sealed class MainBoardWindow : Window
         if ((DateTime.UtcNow - _menuOpenedAt).TotalMilliseconds < 250) return;
 
         var menu = _openMenu;
+        var touchOpen = _touchMenuCard is not null && _touchMenu is { IsOpen: true };
+        if ((menu is null || !menu.IsOpen) && !touchOpen) return;
+
+        // ★ 命中测试（PointToScreen + DPI）和关菜单都不能在钩子回调里做：
+        //   WH_MOUSE_LL 回调超时会被系统静默摘钩，"点外面关菜单"就永久失效。
+        //   这里只把坐标转交给消息循环。
+        var dispatcher = Dispatcher;
+        if (dispatcher is null) return;
+        dispatcher.BeginInvoke(new Action(() => CloseMenusIfOutside(screenX, screenY)));
+    }
+
+    /// <summary>在 UI 线程里判断"这次点击是不是落在菜单外面"，是就关掉。</summary>
+    void CloseMenusIfOutside(int screenX, int screenY)
+    {
+        var menu = _openMenu;
         if (menu is not null && menu.IsOpen)
         {
             if (IsPointInsideMenu(menu, screenX, screenY)) return;
@@ -1271,6 +1268,7 @@ public sealed class MainBoardWindow : Window
         list.Add(Item("临时调课", () => TempAdjustRequested?.Invoke()));
         list.Add(MenuEntry.Sep);
         list.Add(Item("假期与调休", () => HolidayRequested?.Invoke()));
+        list.Add(Item("周末作息", () => WeekendRequested?.Invoke()));
         list.Add(Item("编辑课表…", () => TimetableRequested?.Invoke()));
 
         // 插件菜单项：排在「设置」前面，各自夹一层 try（插件回调不能拖垮菜单）

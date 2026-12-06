@@ -27,7 +27,11 @@ namespace LiquidGlass.Rendering.DirectX;
 /// </remarks>
 public sealed class GlassGpuPipeline12 : IGlassPipeline
 {
-    const int SrvCount = 2;
+    // ★ 每个 pass 必须占**独立的槽位对**（本帧 3 个 pass = 6 个，堆大小取 4 的倍数 8）：
+    //   描述符表是"按地址绑定"，GPU 在执行时才读堆内容。三个 pass 若写同一对槽位，
+    //   录制期最后一次 CPU 写入会覆盖前两次的绑定，模糊 pass 实际拿到的是玻璃 pass 的贴图。
+    //   （描述符范围数必须是 4 的倍数，最后一档才可 ≤4，所以取 8 而不是 6。）
+    const int SrvCount = 8;
     const int RtvCount = 3;
     const int RootConstantCount = 32;      // glass CB 用了 28 个 float
 
@@ -140,7 +144,9 @@ public sealed class GlassGpuPipeline12 : IGlassPipeline
             new RootParameter(new RootConstants(0, 0, RootConstantCount), ShaderVisibility.Pixel),
             // t0 / t1：一张描述符表
             new RootParameter(
-                new RootDescriptorTable(new[] { new DescriptorRange(DescriptorRangeType.ShaderResourceView, SrvCount, 0, 0, 0) }),
+                // ★ 范围数 = 每个 pass 连续绑定的 SRV 个数（2），**不是**堆容量 SrvCount：
+                //   最后一档描述符范围必须 ≤ 增量 4，写成 8 会让 CreateRootSignature 直接失败。
+                new RootDescriptorTable(new[] { new DescriptorRange(DescriptorRangeType.ShaderResourceView, 2, 0, 0, 0) }),
                 ShaderVisibility.Pixel),
         };
 
@@ -244,24 +250,30 @@ public sealed class GlassGpuPipeline12 : IGlassPipeline
         // ---- Pass 1: 水平模糊 → temp ----
         _cmd.SetPipelineState(_blurPso);
         _cmd.OMSetRenderTargets(Rtv(0), null);
-        SetSrvPair(_bgTex!, _bgTex!);
+        SetSrvPair(0, _bgTex!, _bgTex!);
         _cmd.SetGraphicsRoot32BitConstants(0, BlurConstants(w, h, 1, 0, p.BlurRadius), 0);
         _cmd.DrawInstanced(3, 1, 0, 0);
 
         // ---- Pass 2: 垂直模糊 → frost ----
         _cmd.ResourceBarrierTransition(_tempRt!, ResourceStates.RenderTarget, ResourceStates.PixelShaderResource, 0, ResourceBarrierFlags.None);
         _cmd.OMSetRenderTargets(Rtv(1), null);
-        SetSrvPair(_tempRt!, _tempRt!);
+        SetSrvPair(2, _tempRt!, _tempRt!);
         _cmd.SetGraphicsRoot32BitConstants(0, BlurConstants(w, h, 0, 1, p.BlurRadius), 0);
         _cmd.DrawInstanced(3, 1, 0, 0);
 
         // ---- Pass 3: 玻璃 → out ----
         _cmd.ResourceBarrierTransition(_frostRt!, ResourceStates.RenderTarget, ResourceStates.PixelShaderResource, 0, ResourceBarrierFlags.None);
+        // ★ out 常驻态是 CopySource（供 CopyResource 读），当渲染目标前必须先转 RenderTarget——
+        //   旧代码从创建起就没转过，OM 写入发生在非法状态上（调试层报错，硬件行为未定义）。
+        _cmd.ResourceBarrierTransition(_outRt!, ResourceStates.CopySource, ResourceStates.RenderTarget, 0, ResourceBarrierFlags.None);
         _cmd.SetPipelineState(_glassPso);
         _cmd.OMSetRenderTargets(Rtv(2), null);
-        SetSrvPair(_frostRt!, _bgTex!);
+        SetSrvPair(4, _frostRt!, _bgTex!);
         _cmd.SetGraphicsRoot32BitConstants(0, GlassConstants(w, h, p), 0);
         _cmd.DrawInstanced(3, 1, 0, 0);
+
+        // ★ out 写完：切回 CopySource 才能作为 CopyResource 的源（readback 目标常驻 CopyDest，不用转）
+        _cmd.ResourceBarrierTransition(_outRt!, ResourceStates.RenderTarget, ResourceStates.CopySource, 0, ResourceBarrierFlags.None);
 
         // ---- 回读 ----
         _cmd.CopyResource(_readback!, _outRt!);
@@ -269,6 +281,9 @@ public sealed class GlassGpuPipeline12 : IGlassPipeline
         // 下一帧还要当渲染目标用，状态回退
         _cmd.ResourceBarrierTransition(_tempRt!, ResourceStates.PixelShaderResource, ResourceStates.RenderTarget, 0, ResourceBarrierFlags.None);
         _cmd.ResourceBarrierTransition(_frostRt!, ResourceStates.PixelShaderResource, ResourceStates.RenderTarget, 0, ResourceBarrierFlags.None);
+        // ★ bg 本帧最后一次被读是 Pass 3；不切回 CopyDest，下一帧的 CopyTextureRegion
+        //   就发生在 PixelShaderResource 态上（非法），旧代码第二帧起必犯。
+        _cmd.ResourceBarrierTransition(_bgTex!, ResourceStates.PixelShaderResource, ResourceStates.CopyDest, 0, ResourceBarrierFlags.None);
 
         _cmd.Close();
         _queue.ExecuteCommandList(_cmd);
@@ -307,12 +322,17 @@ public sealed class GlassGpuPipeline12 : IGlassPipeline
         return pixels;
     }
 
-    void SetSrvPair(ID3D12Resource t0, ID3D12Resource t1)
+    /// <summary>把 (t0,t1) 写进 srv 堆的第 baseSlot/baseSlot+1 槽并绑定该槽位对。</summary>
+    void SetSrvPair(int baseSlot, ID3D12Resource t0, ID3D12Resource t1)
     {
         var cpu = _srvHeap.GetCPUDescriptorHandleForHeapStart();
+        cpu += baseSlot * _srvStride;
         CreateSrv(cpu, t0);
         CreateSrv(cpu + _srvStride, t1);
-        _cmd.SetGraphicsRootDescriptorTable(1, _srvHeap.GetGPUDescriptorHandleForHeapStart());
+
+        var gpu = _srvHeap.GetGPUDescriptorHandleForHeapStart();
+        gpu += baseSlot * _srvStride;
+        _cmd.SetGraphicsRootDescriptorTable(1, gpu);
     }
 
     void CreateSrv(CpuDescriptorHandle handle, ID3D12Resource resource) =>

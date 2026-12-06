@@ -57,8 +57,15 @@ public sealed record QuakeEvaluation(
     public bool Incoming => Phase == "incoming";
 }
 
-/// <summary>主岛要显示的紧急倒计时（红色条 + 文案）。</summary>
-public sealed record IslandEmergency(string Text, double Ratio, Color BarColor, string Level);
+/// <summary>
+/// 主岛要显示的紧急倒计时（红色条 + 文案）。
+///
+/// <para><see cref="TotalSec"/> 是这条预警的**总倒计时秒数**，必须跟着 <see cref="Ratio"/> 一起给：
+/// 主岛在两次 tick 之间要按"每秒该缩多少"做逐帧插值，分母用错（例如拿用户设置的上课倒计时秒数）
+/// 就会出现"条子走快、下一秒被拉回"的抖动。</para>
+/// </summary>
+public sealed record IslandEmergency(string Text, double Ratio, Color BarColor, string Level,
+                                     double TotalSec = 0);
 
 /// <summary>数据源可用性 / 退避状态。</summary>
 public sealed class SourceStatus

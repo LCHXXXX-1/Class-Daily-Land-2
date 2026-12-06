@@ -20,7 +20,7 @@
         <TextBlock Grid.Row="1"
                    x:Name="SubtitleText"
                    Style="{StaticResource PageLead}"
-                   Text="课表：— · 双击格子改课程，时间用下拉框选择" />
+                   Text="课表：— · 双击单元格可修改课程，时间通过下拉框选择" />
 
         <!-- 周末作息开关：打开后下方才会出现周末课表 -->
         <Border Grid.Row="2"
@@ -39,7 +39,7 @@
                     <TextBlock Text="自定义周六 / 周日作息"
                                FontWeight="SemiBold"
                                Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-                    <TextBlock Text="打开后在下方显示周末课表（整天节次）；关闭则不修改周末设置"
+                    <TextBlock Text="开启后将在下方显示周末课表（按整天编排节次）；关闭则不修改周末设置"
                                Margin="0,2,0,0"
                                FontSize="12"
                                TextWrapping="Wrap"
@@ -190,7 +190,7 @@
                     <TextBlock Text="周末课表"
                                FontWeight="SemiBold"
                                Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-                    <TextBlock Text="周六、周日共用下面这套；整天节次都在这里排（不分上午下午）"
+                    <TextBlock Text="周六、周日共用以下设置；节次按整天编排（不区分上午与下午）"
                                Margin="0,2,0,0"
                                FontSize="12"
                                TextWrapping="Wrap"
@@ -284,7 +284,7 @@
                     <TextBlock Text="插入测试课表"
                                FontWeight="SemiBold"
                                Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-                    <TextBlock Text="先备份当前课表，再把它整份替换成测试表：40 分钟上课 + 10 分钟课间，课程只写「自习」，编号由系统自动生成。测试完点「结束测试并恢复」。"
+                    <TextBlock Text="将先备份当前课表，再整份替换为测试表：40 分钟上课、10 分钟课间，课程名统一为「自习」，编号由系统自动生成。测试结束后点击「结束测试并恢复」。"
                                Margin="0,2,0,0"
                                FontSize="12"
                                TextWrapping="Wrap"

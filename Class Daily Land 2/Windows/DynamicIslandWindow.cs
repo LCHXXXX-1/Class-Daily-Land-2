@@ -6,6 +6,7 @@ using ClassDailyLand2.Core.Models;
 using ClassDailyLand2.Plugin;
 using System.Globalization;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -13,7 +14,7 @@ using System.Windows.Threading;
 
 namespace ClassDailyLand2.App.Windows;
 
-public enum IslandState { Hidden, Mini, Compact, Countdown, Alert, Banner }
+public enum IslandState { Hidden, Mini, Compact, Countdown, Alert }
 
 /// <summary>主岛需要的外部输入（每个 tick 由 AppController 组装后推入）。</summary>
 public sealed record IslandInput(
@@ -27,7 +28,21 @@ public sealed record IslandInput(
     bool Visible,
     IslandBadge? Badge = null,
     MediaDisplay? Media = null,
-    IslandEmergency? Emergency = null);
+    IslandEmergency? Emergency = null,
+    IReadOnlyList<IslandWidgetRender>? Widgets = null,
+    int WidgetFontSize = 0,
+    int CoreFontSize = 0);
+
+/// <summary>
+/// 岛小部件区的一格（v4）。<paramref name="Key"/> 用于变更检测（内容没变不重建视觉树）；
+/// 天气格带 <paramref name="Weather"/> 快照，画动画图标 + 温度。
+/// </summary>
+public sealed record IslandWidgetRender(
+    string Key,
+    string Text,
+    bool IsWeather = false,
+    Integrations.Weather.WeatherSnapshot? Weather = null,
+    double FixedWidth = 0);
 
 /// <summary>
 /// 灵动岛：置顶、无边框、不抢焦点。
@@ -49,9 +64,9 @@ public sealed partial class DynamicIslandWindow : Window
     // ————————————————————— 几何常量（对齐原版） —————————————————————
     const double CapsuleH = 40;
     const double MiniW = 48;
+    /// <summary>最大化缩回态的宽度下限：文字放得下时保持改造前那一眼的样子。</summary>
     const double CompactBaseW = 240;
     const double CountdownW = 600;
-    const double BannerH = 72;
     const double HiddenYOffset = -64;
     const int StepGapMs = 60;
 
@@ -61,7 +76,16 @@ public sealed partial class DynamicIslandWindow : Window
     const double RingStroke = 2;
     const double TextGapAfterRing = 8;
     const double RightPadding = 10;
-    const double TextSize = 14;
+
+    /// <summary>
+    /// 左侧课程文案字号（DIP）。**独立于**右侧小部件字号 —— 用户可能只要课程名大、
+    /// 或者只要小部件大。默认 14 正好等于旧版"小部件 11 + 3"，老用户观感不变。
+    /// </summary>
+    const double CoreFontSize = 14;
+    double _coreFontDip = CoreFontSize;
+
+    /// <summary>正文（课程文案 / 倒计时 / 预警）字号，夹在 10–28。</summary>
+    double TextSize => Math.Clamp(_coreFontDip, 10, 28);
 
     const double MarqueeSpeed = 32;    // px/s
     const double MarqueeGap = 40;      // 首尾间隔
@@ -75,6 +99,21 @@ public sealed partial class DynamicIslandWindow : Window
     const double BadgeGap = 10;        // 徽标与文案之间的最小间距
     const double BadgeFontSize = 11;
     const double MediaGap = 8;         // 媒体片段与文案之间的间距
+    const double WidgetGap = 6;        // 小部件之间的间距
+    const double WidgetFontSize = 11;
+    const double WidgetWeatherArt = 18;   // 天气小部件里动画图标的边长
+    double _widgetFontDip = WidgetFontSize;   // 用户可调：岛上小部件文字大小（DIP）
+
+    /// <summary>天气图标随文字大小一起缩放（默认 11px 时正好 18）。</summary>
+    double WeatherArtDip => Math.Round(_widgetFontDip * (WidgetWeatherArt / WidgetFontSize));
+
+    /// <summary>
+    /// 天气图开动画的最小边长（DIP）。低于这个尺寸，云的漂移/阳光的转动根本分辨不出来，
+    /// 而每条动画都是一次无效化 —— 在分层窗口上就是一次整窗软件重绘。
+    /// </summary>
+    const double WeatherArtAnimateMinDip = 26;
+    const double MinCompactW = 200;      // 长条岛的自然宽度下限（再短就不像岛了）
+    const double MaxCoreTextW = 360;     // 课程文案超过它就开跑马灯，不再加长岛
 
     static readonly Brush CapsuleFill = Frozen(0x1c, 0x1c, 0x1e);
     static readonly Brush RingTrackBrush = Frozen(0x3a, 0x3a, 0x3c);
@@ -82,6 +121,7 @@ public sealed partial class DynamicIslandWindow : Window
     static readonly Brush RingUpcoming = Frozen(0x4d, 0xa3, 0xff);
     static readonly Brush RingIdle = Frozen(0x8a, 0x8a, 0x8e);
     static readonly Brush TextFill = Frozen(0xff, 0xff, 0xff);
+    static readonly Brush DarkTextFill = Frozen(0x1b, 0x1b, 0x1b);
     static readonly Brush AlertStartFill = Frozen(0x30, 0xd1, 0x58);
     static readonly Brush AlertEndFill = Frozen(0xff, 0xff, 0xff);
     static readonly Brush ProgressFill = Frozen(0x0a, 0x84, 0xff);
@@ -93,6 +133,17 @@ public sealed partial class DynamicIslandWindow : Window
     static readonly Brush MiniIdle = Frozen(0x8a, 0x8a, 0x8e);
     static readonly Typeface Ui = new("Microsoft YaHei UI, Segoe UI");
     static readonly FontFamily UiFont = new("Microsoft YaHei UI, Segoe UI");
+
+    /// <summary>文案切换的缓动样条（冻结后可跨动画实例共享，省掉每秒两次构造）。</summary>
+    static readonly KeySpline SlideOutKs = FrozenSpline(0.16, 0.84, 0.28, 1);
+    static readonly KeySpline SlideInKs = FrozenSpline(0.12, 0.82, 0.24, 1);
+
+    static KeySpline FrozenSpline(double x1, double y1, double x2, double y2)
+    {
+        var ks = new KeySpline(x1, y1, x2, y2);
+        ks.Freeze();
+        return ks;
+    }
 
     static Brush MakeGlow()
     {
@@ -138,7 +189,34 @@ public sealed partial class DynamicIslandWindow : Window
     double _marqueeSpan;             // 当前这一轮的位移量（文字宽 + 间隔），用来续相位
     bool _fillPending;               // 刚进倒计时：蓝条要做一次长出动画
 
+    // —— 小部件区（v4）——
+    IReadOnlyList<IslandWidgetRender> _widgets = Array.Empty<IslandWidgetRender>();
+    string _widgetSig = "";
+    double _widgetZoneWidth;
+    readonly List<TextBlock> _widgetText = new();   // 与 _widgets 一一对应：只换字，不重建
+    bool _weatherAnimated = true;
+
+    // —— 防挡（v4，由 IslandGuard 驱动）——
+    bool _legacyCompact;             // 前台窗口最大化：缩回旧版固定宽紧凑形态，藏起小部件
+    bool _sunk;                      // 标题栏重叠：暂时沉到窗口底层，不再抢置顶
+    IntPtr _sunkBelow;               // 压在岛上面的那个前台窗口句柄
+
+    // —— 渐隐（单击 3 秒 / 拖动避让）——
+    bool _ghostClick, _ghostGuard, _ghostApplied;
+    DateTime _ghostClickUntil = DateTime.MinValue;
+    DispatcherTimer? _ghostTimer;
+
+    // —— 长按下拉手势 ——
+    bool _pressing, _armed, _pullFired;
+    Point _pressPos;
+    DispatcherTimer? _holdTimer;
+    const double HoldMs = 350;       // 按住超过它才算"长按"
+    const double PullDownDip = 18;   // 长按后向下拖过它才出面板
+
     public event Action? Clicked;
+
+    /// <summary>长按灵动岛后向下拖动手势成立 = 请求展开/收起下拉面板（v4 起取代单击开面板）。</summary>
+    public event Action? PullDownRequested;
 
     /// <summary>点了媒体片段（正文）= 展开媒体卡。</summary>
     public event Action? MediaExpandRequested;
@@ -148,6 +226,31 @@ public sealed partial class DynamicIslandWindow : Window
     public event Action<IslandState>? IslandStateChanged;
 
     public IslandState State => _state;
+
+    /// <summary>
+    /// 岛自己的手势正在进行（或刚结束的一小段时间内）。
+    /// 防挡守卫靠它避开冲突：从岛上按下再往下滑是"开面板"，不能被当成"拖着窗口靠近"而渐隐。
+    /// 下拉已触发但鼠标还没松开时也算手势中 —— 否则松手前光标一直停在感应带里，岛会先淡没。
+    /// </summary>
+    public bool IsGestureActive
+    {
+        get
+        {
+            if (_pressing) return true;
+            if (_gestureHold)
+            {
+                if (Interop.IsLeftButtonDown()) return true;
+                _gestureHold = false;
+            }
+            return DateTime.Now < _gestureUntil;
+        }
+    }
+
+    DateTime _gestureUntil = DateTime.MinValue;
+    bool _gestureHold;
+
+    /// <summary>当前课程/预警文案（设置页岛预览用）。</summary>
+    public string CurrentText => _text;
     public double RightEdgeDip => _tgtX + _tgtW;
     public double TopDip => _tgtY;
     public double HeightDip => _tgtH;
@@ -235,20 +338,82 @@ public sealed partial class DynamicIslandWindow : Window
         _animDurationMs = s.Bool("fade_animation") ? Math.Clamp(s.Int("animation_duration_ms"), 0, 2000) : 0;
         _fadeAnimation = s.Bool("fade_animation");
         _countdownSec = Math.Max(5, s.Int("island_countdown_sec"));
-        if (_input is not null) Update(_input);
+        _weatherAnimated = s.Bool("weather_animations");
+
+        // 两个字号各自独立，这里先从设置读一遍；改完把 _input 一起对齐，
+        // 否则下面 Update(_input) 会拿输入里的旧字号把它又改回去。
+        var widgetFont = Math.Clamp(s.Int("island_widget_font"), 9, 20);
+        if (Math.Abs(widgetFont - _widgetFontDip) > 0.01)
+        {
+            _widgetFontDip = widgetFont;
+            _widgetSig = "";        // 小部件按新字号重建（宽度要重新量）
+        }
+        var coreFont = Math.Clamp(s.Int("island_core_font"), 10, 28);
+        if (Math.Abs(coreFont - _coreFontDip) > 0.01)
+        {
+            _coreFontDip = coreFont;
+            ApplyCoreFont();
+        }
+
+        if (_input is not null)
+            Update(_input with { WidgetFontSize = (int)_widgetFontDip, CoreFontSize = (int)_coreFontDip });
+    }
+
+    /// <summary>把左侧文案字号刷到三个 TextBlock 上（量宽走 <see cref="TextSize"/>，几何下一帧自动跟上）。</summary>
+    void ApplyCoreFont()
+    {
+        var ts = TextSize;
+        TextCur.FontSize = ts;
+        TextPrev.FontSize = ts;
+        TextCur2.FontSize = ts;
     }
 
     // ————————————————————— 主循环入口 —————————————————————
     public void Update(IslandInput input)
     {
         _input = input;
-        Interop.KeepTopmost(this);
-        // 徽标/媒体的宽度都要在算窗口几何之前定下来，否则这一帧胶囊还是旧宽度
+        // 置顶强刷避开几何动画：动画每帧本来就在 SetWindowPos，每秒再插一刀 TOPMOST
+        // 会打断合成节奏；落定后下一秒补上即可。
+        if (!_sunk && DateTime.UtcNow >= _geomAnimUntilUtc) Interop.KeepTopmost(this);
+
+        // 右侧小部件字号：变了就整块重建（每格宽度要重新量）
+        var widgetFont = input.WidgetFontSize > 0 ? Math.Clamp(input.WidgetFontSize, 9, 20) : WidgetFontSize;
+        if (Math.Abs(widgetFont - _widgetFontDip) > 0.01)
+        {
+            _widgetFontDip = widgetFont;
+            _widgetSig = "";
+        }
+
+        // 左侧课程文案字号：独立一项，只改文字，不动小部件
+        var coreFont = input.CoreFontSize > 0 ? Math.Clamp(input.CoreFontSize, 10, 28) : CoreFontSize;
+        if (Math.Abs(coreFont - _coreFontDip) > 0.01)
+        {
+            _coreFontDip = coreFont;
+            ApplyCoreFont();
+        }
+
+        // 隐藏：只在"刚要隐藏"这一拍做一次收尾（把右侧片段收起来 + 落 Hidden），
+        // 之后每秒的 tick 直接返回 —— 隐藏态没人看这些宽度，不必每秒重测一遍布局。
+        // 放在最前面还有一个副作用：唤醒动画期间（_wakeupPending）要隐藏也能立刻生效，
+        // 不用等那 260ms 的过场跑完。
+        if (!input.Visible)
+        {
+            if (_state != IslandState.Hidden)
+            {
+                ApplyBadge();
+                ApplyMedia();
+                ApplyWidgets();
+                ApplyChrome();
+                SetState(IslandState.Hidden);
+            }
+            return;
+        }
+
+        // 徽标/媒体/小部件的宽度都要在算窗口几何之前定下来，否则这一帧胶囊还是旧宽度
         ApplyBadge();
         ApplyMedia();
+        ApplyWidgets();
         ApplyChrome();
-
-        if (!input.Visible) { SetState(IslandState.Hidden); return; }
 
         // 灾害预警优先：红色倒计时条直接接管胶囊（比课程倒计时更要紧）
         if (input.Emergency is not null)
@@ -345,19 +510,22 @@ public sealed partial class DynamicIslandWindow : Window
     // ————————————————————— 状态机 —————————————————————
     void SetState(IslandState next)
     {
-        // 逐帧回调只在"真的有东西要逐帧推进"时挂（紧凑态 / 倒计时）：
-        // Hidden（缩到屏幕外）、Mini（只剩一个点）、Alert（静态提醒条）里
-        // SmoothTick 本来第一行就早退，挂着等于让这个 topmost 小窗白白跟着出帧。
-        // 幂等：已经在挂的不会重复订阅；关掉时立刻退订。
-        if (next is IslandState.Compact or IslandState.Countdown) EnsureSmoothTimer();
-        else StopSmoothTimer();
-
-        if (next == _state) { AnimateTo(GeometryFor(_state)); return; }
+        if (next == _state)
+        {
+            AnimateTo(GeometryFor(_state));
+            // 状态没变，但圆环对应的时段可能换了（这一节刚下课、下一节更短）：判据要重算
+            SyncFrameHook();
+            return;
+        }
         _state = next;
         ApplyBadge();                 // 状态变了徽标可见性也变，宽度必须在算几何之前定
+        ApplyWidgets();
         AnimateTo(GeometryFor(next));
         IslandStateChanged?.Invoke(next);
         ApplyStateVisuals();
+        // 逐帧回调只在这个状态真的需要时才挂（见 NeedsSmoothFrames）：
+        // 分层窗口的每一帧都是整窗软件重绘，不该让它常驻。
+        SyncFrameHook();
     }
 
     (double w, double h, double x, double y) GeometryFor(IslandState st)
@@ -370,13 +538,22 @@ public sealed partial class DynamicIslandWindow : Window
         double w = st switch
         {
             IslandState.Mini or IslandState.Hidden => MiniW,
-            IslandState.Compact => _panelWidth > 0 ? _panelWidth : CompactBaseW + ExtraTotal,
-            IslandState.Countdown => _panelWidth > 0 ? _panelWidth : CountdownW,
+            // 展开面板时岛只「长不缩」：面板比岛长就跟着延长铺满，面板比岛短就保持原长度、
+            // 让卡片自己弹出来 —— 强行压到面板宽会把一长串小部件挤成一团。
+            // 最大化（缩回紧凑形态）时不跟随面板加长，保持"收起来"的样子。
+            IslandState.Compact => _legacyCompact
+                ? CompactNaturalW + ExtraTotal
+                : Math.Max(_panelWidth, CompactNaturalW + ExtraTotal),
+            IslandState.Countdown => Math.Max(_panelWidth,
+                _input?.Emergency is not null ? CountdownW
+                : Math.Max(CountdownW, CompactNaturalW + ExtraTotal)),
             IslandState.Alert => _alertWidth,
-            IslandState.Banner => 560 + ExtraTotal,
             _ => MiniW,
         };
-        double h = st == IslandState.Banner ? BannerH : CapsuleH;
+        double h = CapsuleH;
+        // 再长也不能顶出屏幕：超出的部分会被胶囊裁掉，设置页那边另有"小部件太多"的提示
+        if (st is not IslandState.Hidden)
+            w = Math.Min(w, Math.Max(MinCompactW, work.Width - 24));
         double x = Math.Round(center - w / 2);
         double y = st == IslandState.Hidden
             ? HiddenYOffset
@@ -399,6 +576,7 @@ public sealed partial class DynamicIslandWindow : Window
             BeginAnimation(LeftProperty, null);
             BeginAnimation(TopProperty, null);
             Width = target.w; Height = target.h; Left = target.x; Top = target.y;
+            _geomAnimUntilUtc = DateTime.MinValue;
             ApplyChrome();
             return;
         }
@@ -408,7 +586,11 @@ public sealed partial class DynamicIslandWindow : Window
         this.SlideTo(HeightProperty, target.h, ms);
         this.SlideTo(LeftProperty, target.x, ms);
         this.SlideTo(TopProperty, target.y, ms);
+        // 动画进行中（含一点余量）：Update 不再往里挤 KeepTopmost 的 SetWindowPos
+        _geomAnimUntilUtc = DateTime.UtcNow.AddMilliseconds(ms + 60);
     }
+
+    DateTime _geomAnimUntilUtc = DateTime.MinValue;
 
     /// <summary>尺寸/位置变化后同步：胶囊圆角、文字裁切区、圆环与圆点位置。</summary>
     void ApplyChrome()
@@ -430,19 +612,41 @@ public sealed partial class DynamicIslandWindow : Window
 
         PluginBadgeHost.Margin = new Thickness(0, 0, RightPadding, 0);
         MediaHost.Margin = new Thickness(0, 0, RightPadding, 0);
+        // 小部件区贴在媒体/徽标左侧（两者互斥，但都按实际宽度让位）
+        WidgetHost.Margin = new Thickness(0, 0,
+            RightPadding + (_mediaWidth > 0 ? _mediaWidth + MediaGap : 0)
+                         + (_badgeWidth > 0 ? _badgeWidth + BadgeGap : 0), 0);
     }
 
-    /// <summary>胶囊要额外让出的宽度：插件声明 + 徽标实际宽度 + 间距。</summary>
     /// <summary>
-    /// 胶囊要额外让出的宽度：插件声明 + 徽标 + 媒体片段。
+    /// 胶囊要额外让出的宽度：插件声明 + 徽标 + 媒体片段 + 小部件区。
     /// **灾害预警接管时一律为 0** —— 那时红条要独占整条胶囊，
     /// 再叠加插件的加长段会出现"红条只铺到一半、右边还挂着插件徽标"的错位。
+    /// 最大化缩回紧凑形态（<see cref="_legacyCompact"/>）时小部件也让位。
     /// </summary>
     double ExtraTotal => _input?.Emergency is not null
         ? 0
         : (_input?.ExtraWidth ?? 0)
           + (_mediaWidth > 0 ? _mediaWidth + MediaGap : 0)
-          + (_badgeWidth > 0 ? _badgeWidth + BadgeGap : 0);
+          + (_badgeWidth > 0 ? _badgeWidth + BadgeGap : 0)
+          + (_widgetZoneWidth > 0 ? _widgetZoneWidth + WidgetGap : 0);
+
+    /// <summary>
+    /// 长条岛的自然宽度（不含右侧片段）：圆环 + 课程文案 + 右留白。
+    /// 普通态超 360px 开跑马灯、不再拉长岛；**最大化缩回态不设这个上限** ——
+    /// 那一档只显示课程信息，宽度必须跟着文字走（下限仍是 240），
+    /// 否则字号一调大就只剩来回滚。最终仍受 GeometryFor 里「工作区宽 - 24」兜底。
+    /// </summary>
+    double CompactNaturalW
+    {
+        get
+        {
+            var textW = MeasureText(_text);
+            var floor = _legacyCompact ? CompactBaseW : MinCompactW;
+            return Math.Max(floor,
+                TextLeft() + (_legacyCompact ? textW : Math.Min(textW, MaxCoreTextW)) + RightPadding);
+        }
+    }
 
     double _badgeWidth;
     double _mediaWidth;
@@ -454,9 +658,10 @@ public sealed partial class DynamicIslandWindow : Window
     void ApplyBadge()
     {
         var badge = _input?.Badge;
-        // 媒体片段占了右端、或灾害预警接管胶囊时，徽标一律让位
+        // 媒体片段占了右端、或灾害预警接管胶囊时，徽标一律让位；
+        // 上课倒计时（蓝条填满整条岛）时也一样：只留左边的课程文案，右边全部挤掉
         if (badge is null || _input?.Media is not null || _input?.Emergency is not null ||
-            _state is IslandState.Mini or IslandState.Hidden or IslandState.Alert)
+            _state is IslandState.Mini or IslandState.Hidden or IslandState.Alert or IslandState.Countdown)
         {
             if (PluginBadgeHost.Visibility != Visibility.Collapsed)
             {
@@ -518,16 +723,273 @@ public sealed partial class DynamicIslandWindow : Window
     double MeasureBadge(string text)
     {
         if (string.IsNullOrEmpty(text)) return 0;
-        var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-        var ft = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-            new Typeface("Microsoft YaHei UI, Segoe UI"), BadgeFontSize, Brushes.White,
-            dpi <= 0 ? 1 : dpi);
-        return Math.Ceiling(ft.WidthIncludingTrailingWhitespace) + 14;   // Padding 7+7
+        return Math.Ceiling(CachedWidth(text, BadgeFontSize)) + 14;   // Padding 7+7
     }
 
-    /// <summary>徽标配色（深色胶囊上固定用亮色文字 + 半透明底）。</summary>
+    // ————————————————————— 小部件区（v4） —————————————————————
+
+    /// <summary>
+    /// 小部件区这一秒该不该显示：只在紧凑态，且没有被预警接管、没有缩回紧凑形态。
+    /// 倒计时态不显示（红条/蓝条要独占整条胶囊，见 <see cref="EnterCountdown"/>）。
+    /// </summary>
+    bool WidgetsVisible =>
+        _widgets.Count > 0 && !_legacyCompact && _input?.Emergency is null &&
+        _state == IslandState.Compact;
+
+    /// <summary>
+    /// 画小部件区。内容签名没变就不重建视觉树（每秒 tick 都进来，重建 = 天气动画每秒重启）。
+    /// 宽度用 FormattedText 量，与胶囊几何同一帧算出，岛随加随长。
+    /// </summary>
+    void ApplyWidgets()
+    {
+        _widgets = _input?.Widgets ?? Array.Empty<IslandWidgetRender>();
+        var show = WidgetsVisible;
+        if (!show)
+        {
+            if (WidgetHost.Visibility != Visibility.Collapsed)
+            {
+                WidgetHost.Visibility = Visibility.Collapsed;
+                WidgetHost.Children.Clear();
+                _widgetText.Clear();
+                _widgetSig = "";
+            }
+            _widgetZoneWidth = 0;
+            return;
+        }
+
+        var sig = string.Join("|", _widgets.Select(w => w.Key)) + "|a=" + _weatherAnimated + "|f=" + _widgetFontDip;
+        if (sig != _widgetSig)
+        {
+            _widgetSig = sig;
+            WidgetHost.Children.Clear();
+            _widgetText.Clear();
+            double total = 0;
+            foreach (var w in _widgets)
+            {
+                // 手绘稿口径：每个分段前一条虚线分隔（第一条把课程文案和小部件区分开）
+                WidgetHost.Children.Add(BuildDivider());
+                var chip = BuildWidgetChip(w, out var tb);
+                WidgetHost.Children.Add(chip);
+                _widgetText.Add(tb);
+                total += 1 + WidgetGap + WidgetChipWidth(w) + WidgetGap;
+            }
+            _widgetZoneWidth = total > 0 ? total - WidgetGap : 0;   // 末尾不留间距
+        }
+        else
+        {
+            // 同一批小部件：只换文字（时钟每秒在变），不重建视觉树 —— 天气动画不能被打断。
+            // 文字宽度可能变，量一遍小部件区宽度，几何会在本帧 SetState 里重算。
+            var changed = false;
+            for (var i = 0; i < _widgets.Count && i < _widgetText.Count; i++)
+            {
+                if (_widgetText[i].Text == _widgets[i].Text) continue;
+                _widgetText[i].Text = _widgets[i].Text;
+                changed = true;
+            }
+            if (changed)
+            {
+                double total = 0;
+                foreach (var w in _widgets) total += 1 + WidgetGap + WidgetChipWidth(w) + WidgetGap;
+                _widgetZoneWidth = total > 0 ? total - WidgetGap : 0;
+            }
+        }
+        WidgetHost.Visibility = Visibility.Visible;
+    }
+
+    static readonly Brush DividerFill = Frozen(0xff, 0xff, 0xff, 0x59);
+
+    /// <summary>分段之间的竖虚线（对齐用户手绘示意图里的 dashed 分隔）。</summary>
+    static UIElement BuildDivider() => new System.Windows.Shapes.Rectangle
+    {
+        Width = 1,
+        Height = 16,
+        Stroke = DividerFill,
+        StrokeDashArray = new DoubleCollection { 2, 2 },
+        VerticalAlignment = VerticalAlignment.Center,
+    };
+
+    /// <summary>一个小部件分段的宽度（与 BuildWidgetChip 的内边距严格一致）。</summary>
+    double WidgetChipWidth(IslandWidgetRender w)
+    {
+        if (w.FixedWidth > 0) return Math.Clamp(w.FixedWidth, 40, 400);
+        var textW = MeasureWidgetText(w.Text);
+        var artW = w.IsWeather ? WeatherArtDip + 5 : 0;
+        return Math.Ceiling(textW + artW) + 6;   // Padding 3+3
+    }
+
+    double MeasureWidgetText(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return 0;
+        return CachedWidth(text, _widgetFontDip);
+    }
+
+    UIElement BuildWidgetChip(IslandWidgetRender w, out TextBlock textOut)
+    {
+        var text = new TextBlock
+        {
+            Text = w.Text,
+            FontSize = _widgetFontDip,
+            FontFamily = UiFont,
+            Foreground = TextFill,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            TextWrapping = TextWrapping.NoWrap,
+        };
+        // 秒针每秒换数字：等宽数字 + Display 度量，宽度不抖，岛也就不会每秒抽一下
+        System.Windows.Documents.Typography.SetNumeralAlignment(
+            text, System.Windows.FontNumeralAlignment.Tabular);
+        TextOptions.SetTextFormattingMode(text, TextFormattingMode.Display);
+
+        UIElement content;
+        if (w.IsWeather && w.Weather is { } snap)
+        {
+            var art = new Integrations.Weather.WeatherArt
+            {
+                Width = WeatherArtDip,
+                Height = WeatherArtDip,
+                Kind = Integrations.Weather.WeatherArt.Normalize(snap.Art),
+                IsDay = snap.IsDay,
+                // ★ 只有天气图真的画得够大时才开动画。小部件里默认只有 18px，
+                //   13 条 RepeatBehavior.Forever 动画在这个尺寸上根本看不出来，
+                //   却会把岛这个分层窗口钉在 60fps 软件重绘上（实测 3% → 15% 单核）。
+                //   主窗 / 设置页预览里的天气图比这个大，动画照旧。
+                Animated = _weatherAnimated && WeatherArtDip >= WeatherArtAnimateMinDip,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            row.Children.Add(art);
+            text.Margin = new Thickness(5, 0, 0, 0);
+            row.Children.Add(text);
+            content = row;
+        }
+        else
+        {
+            content = text;
+        }
+
+        var chip = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(3, 1, 3, 2),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = content,
+        };
+        if (w.FixedWidth > 0) chip.Width = Math.Clamp(w.FixedWidth, 40, 400);
+        textOut = text;
+        return chip;
+    }
+
+    // ————————————————————— 防挡 / 渐隐（v4） —————————————————————
+
+    /// <summary>前台窗口最大化时缩回旧版紧凑形态（固定 240px、无小部件）；恢复后长条回来。</summary>
+    public void SetLegacyCompact(bool on)
+    {
+        if (on == _legacyCompact) return;
+        _legacyCompact = on;
+        ApplyWidgets();
+        ApplyChrome();
+        if (_state is IslandState.Compact or IslandState.Countdown)
+            AnimateTo(GeometryFor(_state));
+    }
+
+    /// <summary>
+    /// 标题栏压到岛时，把岛排到<b>那个窗口</b>的下一层（不是沉到整个桌面底部）；
+    /// 窗口移开或变成最大化时恢复置顶。沉底期间 Update 不再抢 TOPMOST。
+    /// </summary>
+    public void SetSunk(bool on, IntPtr below = default)
+    {
+        if (on && _sunk && below == _sunkBelow) return;
+        if (!on && !_sunk) return;
+
+        _sunk = on;
+        _sunkBelow = on ? below : IntPtr.Zero;
+
+        if (on)
+        {
+            Interop.SetTopmost(this, false);
+            if (below != IntPtr.Zero) Interop.PlaceBelow(this, below);
+            else Interop.SendToBottom(this);
+        }
+        else
+        {
+            Interop.KeepTopmost(this);
+        }
+    }
+
+    /// <summary>
+    /// 沉底期间每隔一小会儿重新排一次 z 序：别的路径（点穿渐隐恢复、面板开关）可能顺手把岛抬回置顶，
+    /// 用户要求"沉底就一直沉在底下"，所以这里定期把它按回目标窗口下方。
+    /// ★ 节流到 ~600ms 一次：守卫是 120ms 一轮，每轮都 SetWindowPos 会把动画期间
+    ///   的合成节奏切碎（肉眼就是"沉底时岛一顿一顿的"），半秒兜一次已经够稳。
+    /// </summary>
+    DateTime _lastReassertUtc = DateTime.MinValue;
+
+    public void ReassertSunken()
+    {
+        if (!_sunk) return;
+        var now = DateTime.UtcNow;
+        if ((now - _lastReassertUtc).TotalMilliseconds < 600) return;
+        _lastReassertUtc = now;
+        if (_sunkBelow != IntPtr.Zero) Interop.PlaceBelow(this, _sunkBelow);
+        else Interop.SendToBottom(this);
+    }
+
+    /// <summary>单击防误触：渐隐 + 点击穿透 3 秒，让岛挡住的地方能被点到，到点自动恢复。</summary>
+    public void FadeForClick()
+    {
+        _ghostClick = true;
+        _ghostClickUntil = DateTime.Now.AddSeconds(3);
+        EnsureGhostTimer();
+        RefreshGhost();
+    }
+
+    /// <summary>拖动避让：拖着窗口/文件靠近岛时渐隐，拖完恢复（由 IslandGuard 驱动）。</summary>
+    public void SetGuardGhost(bool on)
+    {
+        if (on == _ghostGuard) return;
+        _ghostGuard = on;
+        RefreshGhost();
+    }
+
+    void EnsureGhostTimer()
+    {
+        if (_ghostTimer is not null) { _ghostTimer.Start(); return; }
+        _ghostTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        _ghostTimer.Tick += (_, _) =>
+        {
+            if (_ghostClick && DateTime.Now >= _ghostClickUntil)
+            {
+                _ghostClick = false;
+                RefreshGhost();
+            }
+            if (!_ghostClick) _ghostTimer!.Stop();
+        };
+        _ghostTimer.Start();
+    }
+
+    void RefreshGhost()
+    {
+        var on = _ghostClick || _ghostGuard;
+        if (on == _ghostApplied) return;
+        _ghostApplied = on;
+        Interop.SetClickThrough(this, on);
+        // 渐隐渐显（260ms）；关掉动画的设置下直接落位
+        var ms = _fadeAnimation ? 260 : 0;
+        this.SlideTo(OpacityProperty, on ? 0.0 : 1.0, ms);
+    }
+
+    /// <summary>
+    /// 徽标配色（深色胶囊上固定用亮色文字 + 半透明底）。
+    /// 每秒 tick 都要上色，画刷按 tone 缓存 —— 原来每秒新建两支 frozen 画刷，白扔。
+    /// </summary>
+    static readonly (Brush fg, Brush bg)?[] BadgeBrushCache = new (Brush fg, Brush bg)?[16];
+
     static (Brush Foreground, Brush Background) BadgeColors(BadgeTone tone)
     {
+        var slot = (int)tone;
+        if (slot >= 0 && slot < BadgeBrushCache.Length && BadgeBrushCache[slot] is { } cached)
+            return cached;
+
         (Color fg, Color bg) = tone switch
         {
             BadgeTone.Accent => (Color.FromRgb(0xA9, 0xD1, 0xFF), Color.FromArgb(0x3A, 0x0A, 0x84, 0xFF)),
@@ -536,7 +998,9 @@ public sealed partial class DynamicIslandWindow : Window
             BadgeTone.Danger => (Color.FromRgb(0xFF, 0x9A, 0x92), Color.FromArgb(0x3A, 0xFF, 0x45, 0x3A)),
             _ => (Color.FromRgb(0xE6, 0xE6, 0xE6), Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF)),
         };
-        return (Frozen(fg), Frozen(bg));
+        var pair = (Frozen(fg), Frozen(bg));
+        if (slot >= 0 && slot < BadgeBrushCache.Length) BadgeBrushCache[slot] = pair;
+        return pair;
     }
 
     static Brush Frozen(Color c)
@@ -552,7 +1016,9 @@ public sealed partial class DynamicIslandWindow : Window
     {
         var left = _state is IslandState.Mini or IslandState.Hidden ? 12 : TextLeft();
         var right = RightPadding + ExtraTotal;
-        return Math.Max(0, ActualWidth - left - right);
+        // 取「实际宽」与「目标宽」里较大的那个：改字号后岛正在做加宽动画，
+        // 只看 ActualWidth 会在中途误判"放不下"而闪一下跑马灯，落定后又弹回最左边。
+        return Math.Max(0, Math.Max(ActualWidth, _tgtW) - left - right);
     }
 
     // ————————————————————— 文案 —————————————————————
@@ -597,8 +1063,8 @@ public sealed partial class DynamicIslandWindow : Window
 
         // 位移与淡出都用「先快后慢」（EaseOut）的样条：起手迅速离位、末尾缓缓归位，
         // 比线性顺滑得多 —— 倒计时每秒触发一次，曲线不对就会显得一跳一跳。
-        var slideOut = new KeySpline(0.16, 0.84, 0.28, 1);
-        var slideIn = new KeySpline(0.12, 0.82, 0.24, 1);
+        var slideOut = SlideOutKs;
+        var slideIn = SlideInKs;
 
         // 旧文案对齐到跑马灯当前的位置再上移淡出，否则它会在最左边跟新文案错开一截
         TextPrevShift.X = _marqueeOn ? MarqueeShift.X : 0;
@@ -690,10 +1156,15 @@ public sealed partial class DynamicIslandWindow : Window
             KeyTime.FromTimeSpan(TimeSpan.FromSeconds(wrapAt))));
         anim.KeyFrames.Add(new DiscreteDoubleKeyFrame(0,
             KeyTime.FromTimeSpan(TimeSpan.FromSeconds(wrapAt + MarqueeWrapSec))));
-        // 回绕后从 0 滚回 startX，凑满一轮：下一轮又从 startX 起，首尾数值相同
-        if (wrapAt + MarqueeWrapSec < runSec)
+        // 回绕后从 0 滚回 startX，凑满一轮：下一轮又从 startX 起，首尾数值相同。
+        // ★ 这一段的终点必须是 runSec + MarqueeWrapSec，不能是 runSec：那段要走的距离是
+        //   |startX| = span·p，而按 runSec 收尾时可用时间被回绕占位吃掉了 MarqueeWrapSec，
+        //   斜率就变成 span·p / (p·runSec − wrap) —— 比 MarqueeSpeed 快，p 越小偏差越大。
+        //   表现是：岛上文案宽度一变（换课、数字位数变了）触发续相位之后，每轮回绕处
+        //   都会明显"窜"一下，正好违背这段注释想要的"接缝处不顿"。
+        if (p > 0)
             anim.KeyFrames.Add(new LinearDoubleKeyFrame(startX,
-                KeyTime.FromTimeSpan(TimeSpan.FromSeconds(runSec))));
+                KeyTime.FromTimeSpan(TimeSpan.FromSeconds(runSec + MarqueeWrapSec))));
 
         MarqueeShift.BeginAnimation(TranslateTransform.XProperty, anim);
         _marqueeOn = true;
@@ -704,20 +1175,49 @@ public sealed partial class DynamicIslandWindow : Window
 
     void StopMarquee()
     {
+        // 藏第二份不依赖"跑马灯曾经开过"：新建的窗口里 _marqueeOn 一直是 false，
+        // 原来提前返回会把第二份永远留在胶囊上 —— 紧凑态被裁切挡住看不出来，
+        // 倒计时态岛一宽，右边就多出一行重复文案。
+        if (TextCur2.Visibility != Visibility.Collapsed) TextCur2.Visibility = Visibility.Collapsed;
         if (!_marqueeOn) return;
         MarqueeShift.BeginAnimation(TranslateTransform.XProperty, null);
         MarqueeShift.X = 0;
         _marqueeOn = false;
         _marqueeSpan = 0;
-        TextCur2.Visibility = Visibility.Collapsed;
     }
 
     double MeasureText(string text)
     {
         if (text.Length == 0) return 0;
+        return CachedWidth(text, TextSize);
+    }
+
+    // ———— 量宽缓存 ————
+    // 每秒 tick 都要量课程文案 / 徽标 / 小部件：一次 tick 里 GeometryFor、RefreshMarquee
+    // 会把同一串字重测好几遍，而 FormattedText 每次构造都要走一遍字体解析。
+    // 时钟格每秒都在换新字符串，但数字组合就那么几百种，命中率很高；带上字号与 DPI
+    // 做键（换显示器 / 调字号自动失效），封顶 512 条防涨。
+    readonly Dictionary<(string, double, double), double> _measureCache = new();
+
+    double CachedWidth(string text, double size)
+    {
+        var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        if (dpi <= 0) dpi = 1;
+        var key = (text, size, dpi);
+        if (_measureCache.TryGetValue(key, out var hit)) return hit;
+
         var ft = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-            Ui, TextSize, TextFill, VisualTreeHelper.GetDpi(this).PixelsPerDip);
-        return ft.WidthIncludingTrailingWhitespace;
+            Ui, size, Brushes.White, dpi);
+        var w = ft.WidthIncludingTrailingWhitespace;
+        // 满了只清一半：整表清空会让紧随其后的几帧全部重测（表现为"每隔一阵卡一下"）。
+        // 这一层只是省字体解析，不值得为它引入链表，按枚举顺序近似淘汰就够。
+        if (_measureCache.Count >= 512)
+        {
+            foreach (var stale in _measureCache.Keys.Take(_measureCache.Count / 2).ToList())
+                _measureCache.Remove(stale);
+        }
+        _measureCache[key] = w;
+        return w;
     }
 
     // ————————————————————— 圆环 —————————————————————
@@ -733,9 +1233,19 @@ public sealed partial class DynamicIslandWindow : Window
         _ringBaseRatio = Math.Clamp(ratio, 0, 1);
         _ringTotalSec = Math.Max(1, total);
 
-        // ★ 这里绝不直接 Render：数据是整秒取整的，硬设就等于每秒把弧"拽"一下。
-        //   只在首帧给个初值，之后交给 SmoothTick 逐帧平滑跟随。
-        if (_ringShown < 0) { _ringShown = _ringBaseRatio; RenderRing(_ringShown); }
+        // ★ 有逐帧回调时绝不直接 Render：数据是整秒取整的，硬设就等于每秒把弧"拽"一下。
+        //   没有逐帧回调时（长课时 / 圆环不可见）反过来 —— 这一秒必须自己落位一次，
+        //   否则弧会一直停在上一秒的位置（没人推进它）。
+        if (NeedsSmoothFrames)
+        {
+            if (_ringShown < 0) { _ringShown = _ringBaseRatio; RenderRing(_ringShown); }
+        }
+        else
+        {
+            _ringShown = _ringBaseRatio;
+            RenderRing(_ringBaseRatio);
+        }
+        SyncFrameHook();
     }
 
     /// <summary>把圆环画到指定比例（平滑定时器每帧调用）。</summary>
@@ -768,15 +1278,31 @@ public sealed partial class DynamicIslandWindow : Window
     /// <summary>
     /// 给蓝条套一个**圆角**裁剪：它内部的流光(Sheen)和光晕(HeadGlow)都是矩形，
     /// 不裁的话会在蓝条两端露出直角/扫到条外（就是用户看到的"浅白色方块扫过来"）。
+    /// 窗口尺寸动画期间这里每帧都会被调 —— Clip 是引用比较，照旧赋值=每帧白白重画
+    /// 整个胶囊；尺寸没变就直接返回。
     /// </summary>
+    double _clipW = -1, _clipH = -1;
+
     void UpdateBarClip()
     {
         var w = CountdownLayer.ActualWidth;
         var h = CountdownLayer.ActualHeight;
-        if (w <= 0.5 || h <= 0.5) { CountdownLayer.Clip = null; return; }
+        if (w <= 0.5 || h <= 0.5)
+        {
+            if (_clipW > 0 || CountdownLayer.Clip is not null)
+            {
+                CountdownLayer.Clip = null;
+                _clipW = _clipH = -1;
+            }
+            return;
+        }
+        if (Math.Abs(w - _clipW) < 0.25 && Math.Abs(h - _clipH) < 0.25) return;
+        _clipW = w; _clipH = h;
 
         var r = Math.Min(h / 2, Math.Min(w / 2, h / 2));
-        CountdownLayer.Clip = new RectangleGeometry(new Rect(0, 0, w, h), r, r);
+        var geo = new RectangleGeometry(new Rect(0, 0, w, h), r, r);
+        geo.Freeze();   // 冻结的几何体没有变更通知开销，可以放心每帧换着贴
+        CountdownLayer.Clip = geo;
     }
 
     /// <summary>彗星前缘（白点 + 光晕）要占约 30px；蓝条比它还窄时藏起来，不然会凸出条外。</summary>
@@ -832,6 +1358,23 @@ public sealed partial class DynamicIslandWindow : Window
     // ————————————————————— 倒计时 —————————————————————
     void EnterCountdown()
     {
+        // 蓝条填满整条岛的这一刻，右边（小部件/天气/媒体/徽标）要立刻让位：
+        // 只留左边的课程文案。这里在 SetState 算几何之前把宽度清零，
+        // 否则会先按旧宽度画一帧，下一拍才缩回去（用户看到的就是"内容还压在蓝条上"）。
+        WidgetHost.Visibility = Visibility.Collapsed;
+        WidgetHost.Children.Clear();
+        _widgetText.Clear();
+        _widgetSig = "";
+        _widgetZoneWidth = 0;
+
+        MediaHost.Visibility = Visibility.Collapsed;
+        MediaArt.Source = null;
+        _mediaWidth = 0;
+
+        PluginBadgeHost.Visibility = Visibility.Collapsed;
+        PluginBadgeText.Text = "";
+        _badgeWidth = 0;
+
         _lastRatio = -1;
         _fillPending = true;      // 对齐原版 _fillStarted：180ms 内长出
         _sheenOn = false;
@@ -852,8 +1395,11 @@ public sealed partial class DynamicIslandWindow : Window
         // 倒计时条底色跟着预估烈度走（蓝/黄/橙/红）；黄底上白字看不清，换深色文字
         if (emergency is not null)
         {
-            CountdownLayer.Background = Frozen(emergency.BarColor);
-            var fg = emergency.Level == "yellow" ? Frozen(0x1b, 0x1b, 0x1b) : TextFill;
+            // 颜色一秒一个样：同色直接复用上一支画刷，别每秒新建再丢弃
+            if (_barColorBrush is null || _barColor != emergency.BarColor)
+                _barColorBrush = Frozen(_barColor = emergency.BarColor);
+            CountdownLayer.Background = _barColorBrush;
+            var fg = emergency.Level == "yellow" ? DarkTextFill : TextFill;
             TextCur.Foreground = fg;
             TextPrev.Foreground = fg;
             TextCur2.Foreground = fg;
@@ -868,7 +1414,12 @@ public sealed partial class DynamicIslandWindow : Window
         // 同样只记「基准」：蓝条每秒跳一格会像卡住，逐帧推进交给 SmoothTick
         _barStampUtc = DateTime.UtcNow;
         _barBaseRatio = Math.Clamp(ratio, 0, 1);
-        _barTotalSec = Math.Max(1, input.CountdownSec);
+        // ★ 分母必须是"这条进度条自己的总时长"：
+        //   灾害预警用服务给的总倒计时（TotalSec），上课倒计时才用用户设置的 island_countdown_sec。
+        //   两者混用会让逐帧外推的斜率与真实比例不一致 —— 条子每两拍之间走快、下一拍被拉回。
+        _barTotalSec = emergency is not null && emergency.TotalSec > 0
+            ? Math.Max(1, emergency.TotalSec)
+            : Math.Max(1, input.CountdownSec);
         var targetW = Math.Max(0, Math.Max(0, ActualWidth * _barBaseRatio) - BarInset);
 
         if (_fillPending)
@@ -909,6 +1460,10 @@ public sealed partial class DynamicIslandWindow : Window
 
     bool _sheenOn;
 
+    // 灾害倒计时的烈度色画刷缓存（UpdateCountdown 每秒都要上色）
+    Color _barColor;
+    Brush? _barColorBrush;
+
     // ————————————————————— 平滑进度（约 30fps） —————————————————————
     // 数据每秒才来一次；圆环和蓝条若只在 tick 时改值，就是每秒跳一格。
     // 这里保留「快照 + 时刻」，由定时器按流逝时间插值，视觉上连续。
@@ -926,13 +1481,14 @@ public sealed partial class DynamicIslandWindow : Window
     double _barLastW = -1;
 
     /// <summary>
-    /// 挂上逐帧回调。
+    /// 挂上逐帧回调（幂等）。
     ///
-    /// 之前用的是 33ms 的 DispatcherTimer，实测有两个问题：
-    /// ① 状态切到 Hidden 就被停表，回来后只补一帧 —— 正好表现成"一秒跳一格"；
-    /// ② 定时器和渲染节拍不同步，偶尔会被 UI 线程挤掉几帧。
-    /// 换成 CompositionTarget.Rendering：跟着 WPF 的每一帧走，画面要多顺有多顺；
-    /// 没有可见内容时（比例没变化、不产生无效化）WPF 自己就不再回调，等于自动省电。
+    /// <para>原来这里是"只要岛显示就一直挂着"，理由是"回调很便宜"。实测不成立：
+    /// 本窗口是 <c>AllowsTransparency=True</c> 的分层窗口，WPF 对它走**软件渲染**，
+    /// 每次无效化都要在 UI 线程重画整窗再 <c>UpdateLayeredWindow</c>；
+    /// 逐帧回调一旦把弧/条推动起来，就等于把软件渲染钉在 60fps 上（实测空闲 15% 单核）。
+    /// 现在的口径是：<b>只有真正需要亚秒级平滑时才挂</b>（见 <see cref="NeedsSmoothFrames"/>），
+    /// 其余时间由 1Hz 的 tick 直接落位 —— 一节课 40 分钟的圆环每秒只走 0.6°，本来就看不出来。</para>
     /// </summary>
     void EnsureSmoothTimer()
     {
@@ -941,15 +1497,39 @@ public sealed partial class DynamicIslandWindow : Window
         CompositionTarget.Rendering += OnRenderingFrame;
     }
 
-    /// <summary>
-    /// 停掉逐帧回调。只有"这一秒没有任何东西需要逐帧推进"时才调（隐藏 / 缩成点 / 提醒条）：
-    /// 那时 <see cref="SmoothTick"/> 本来就是空转，挂着回调却会让窗口跟着每一帧出图。
-    /// </summary>
-    void StopSmoothTimer()
+    /// <summary>不再需要逐帧时退订：分层窗口每省一帧就是省一次整窗软件重绘。</summary>
+    void ReleaseSmoothTimer()
     {
         if (!_frameHooked) return;
-        _frameHooked = false;
         CompositionTarget.Rendering -= OnRenderingFrame;
+        _frameHooked = false;
+    }
+
+    /// <summary>是否真的需要逐帧推进。</summary>
+    /// <remarks>
+    /// 判据只有两条：
+    /// <list type="number">
+    ///   <item>倒计时态 —— 蓝条是连续运动的，60fps 才不抖；</item>
+    ///   <item>圆环对应的时段足够短（≤ <see cref="RingSmoothMaxSec"/>）—— 一秒走的角度已经能看出来，
+    ///         这时 1Hz 会明显"一格一格"。长课时的圆环交给 1Hz，视觉上等价。</item>
+    /// </list>
+    /// 隐藏 / 迷你 / 提醒态一律不挂：那些状态下圆环和蓝条本来就不可见。
+    /// </remarks>
+    bool NeedsSmoothFrames => _state switch
+    {
+        IslandState.Hidden or IslandState.Mini or IslandState.Alert => false,
+        IslandState.Countdown => true,
+        _ => _ringBaseRatio > 0.0005 && _ringTotalSec <= RingSmoothMaxSec,
+    };
+
+    /// <summary>圆环短于这个时长（秒）才认为需要逐帧；40 分钟的课一秒只走 0.6°，1Hz 足够。</summary>
+    const double RingSmoothMaxSec = 300;
+
+    /// <summary>按当前状态决定挂不挂逐帧回调。状态/圆环一变就调一次。</summary>
+    void SyncFrameHook()
+    {
+        if (NeedsSmoothFrames) EnsureSmoothTimer();
+        else ReleaseSmoothTimer();
     }
 
     /// <summary>
@@ -961,7 +1541,11 @@ public sealed partial class DynamicIslandWindow : Window
     /// <summary>关窗时退订逐帧回调，别让静态事件把窗口钉住。</summary>
     protected override void OnClosed(EventArgs e)
     {
-        StopSmoothTimer();
+        if (_frameHooked)
+        {
+            CompositionTarget.Rendering -= OnRenderingFrame;
+            _frameHooked = false;
+        }
         base.OnClosed(e);
     }
     void SmoothTick()
@@ -1052,11 +1636,128 @@ public sealed partial class DynamicIslandWindow : Window
         RefreshLive();
     }
 
-    // ————————————————————— 交互 —————————————————————
-    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+    // ————————————————————— 交互（v4：单击渐隐 / 下拉面板） —————————————————————
+    //
+    // 手势状态机：
+    //   短按（<350ms、几乎没移动、松手时才触发） → Clicked（宿主做"渐隐 3 秒防误触"）
+    //   任何时长下往下一划 ≥18px              → PullDownRequested（开/收面板）
+    //                                            ↳ 快按快滑也算，不能因为没到 350ms 就退化成"单击"
+    //   长按 ≥350ms 但没拖                     → 什么都不发生（防误触）
+    // 不捕获鼠标：媒体片段上的两个热区还要正常收 MouseUp；拖出岛外由 MouseLeave 兜底取消。
+
+    /// <summary>点按允许的抖动（DIP）：超过就算"拖动"，不再算单击。</summary>
+    const double TapSlopPx = 8;
+
+    bool _moved;
+    bool _pressOnMedia;   // 这次按下起手在媒体热区上：只当按钮点，不当下拉
+
+    // 用 Preview 阶段记录手势：媒体片段的两个热区会把 MouseUp 标成 Handled，
+    // 用普通冒泡事件会漏掉"松手"，导致按下状态一直不复位（防挡避让会永久失效）。
+    // 触摸由 WPF 自动提升为鼠标事件，这里不必再单独写一套 Touch 处理。
+
+    protected override void OnPreviewMouseLeftButtonDown(MouseButtonEventArgs e)
     {
-        base.OnMouseLeftButtonUp(e);
-        if (_state is IslandState.Compact or IslandState.Countdown)
+        base.OnPreviewMouseLeftButtonDown(e);
+        if (_state is not (IslandState.Compact or IslandState.Countdown)) return;
+        BeginPress(e.GetPosition(this));
+    }
+
+    void BeginPress(Point pos)
+    {
+        _pressing = true;
+        _armed = false;
+        _pullFired = false;
+        _moved = false;
+        _pressOnMedia = MediaHost.IsMouseOver || MediaButton.IsMouseOver;   // 媒体热区按下不参与下拉
+        _pressPos = pos;
+        _gestureUntil = DateTime.Now.AddMilliseconds(700);
+        _holdTimer ??= CreateHoldTimer();
+        _holdTimer.Stop();
+        _holdTimer.Start();
+    }
+
+    DispatcherTimer CreateHoldTimer()
+    {
+        var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(HoldMs) };
+        t.Tick += (_, _) =>
+        {
+            t.Stop();
+            if (_pressing) _armed = true;
+        };
+        return t;
+    }
+
+    /// <summary>
+    /// 按下后移动：只处理"向下划"。划够距离立刻算下拉（不要求先按满 350ms），
+    /// 其余方向的移动记成"已移动"，松手时不再算单击。
+    /// </summary>
+    void TrackPress(Point pos)
+    {
+        if (!_pressing || _pullFired) return;
+        if (_pressOnMedia) { _moved = true; return; }
+
+        var dy = pos.Y - _pressPos.Y;
+        var dx = Math.Abs(pos.X - _pressPos.X);
+
+        if (dy >= PullDownDip && dy >= dx * 0.75)
+        {
+            _pullFired = true;
+            EndPress();
+            _gestureHold = true;   // 手还按着：光标停在感应带里不算"拖窗口靠近"
+            PullDownRequested?.Invoke();
+            return;
+        }
+
+        if (dx > TapSlopPx || Math.Abs(dy) > TapSlopPx) _moved = true;
+    }
+
+    protected override void OnPreviewMouseMove(MouseEventArgs e)
+    {
+        base.OnPreviewMouseMove(e);
+        if (!_pressing) return;
+        if (e.LeftButton != MouseButtonState.Pressed) { EndPress(); return; }
+        TrackPress(e.GetPosition(this));
+    }
+
+    protected override void OnPreviewMouseLeftButtonUp(MouseButtonEventArgs e)
+    {
+        base.OnPreviewMouseLeftButtonUp(e);
+        if (!_pressing) return;
+        var armed = _armed;
+        var fired = _pullFired;
+        var moved = _moved;
+        EndPress();
+        // 媒体暂停/展开两个热区点下去有自己的行为，不参与"单击渐隐"
+        if (MediaHost.IsMouseOver || MediaButton.IsMouseOver) return;
+        // 只有"短按 + 没拖 + 没触发下拉"才算单击：渐隐从松手这一下才开始
+        if (!armed && !fired && !moved && _state is IslandState.Compact or IslandState.Countdown)
             Clicked?.Invoke();
+    }
+
+    protected override void OnMouseLeave(MouseEventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (!_pressing) return;
+        // 按住往下一划，可能在划够 18px 之前就先出了胶囊：这里补一次判定，
+        // 否则从胶囊下沿起手的快速下滑会既不开面板也不算单击（什么都不发生）。
+        var pos = e.GetPosition(this);
+        var dy = pos.Y - _pressPos.Y;
+        var dx = Math.Abs(pos.X - _pressPos.X);
+        var downward = !_pressOnMedia && dy >= PullDownDip && dy >= dx * 0.75;
+        EndPress();
+        if (downward)
+        {
+            _gestureHold = true;
+            PullDownRequested?.Invoke();
+        }
+    }
+
+    void EndPress()
+    {
+        _pressing = false;
+        _armed = false;
+        _moved = false;
+        _gestureUntil = DateTime.Now.AddMilliseconds(350);   // 松手瞬间光标还在带内，别立刻判成"拖窗口避让"
+        _holdTimer?.Stop();
     }
 }

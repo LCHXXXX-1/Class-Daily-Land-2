@@ -122,6 +122,8 @@
 - 到点提醒（`Core/HomeworkDueWatcher.cs` + `AppController.CheckHomeworkDue`）：每秒扫一次，
   进入时段那一刻写 `due_fired` 并弹一条系统通知（`homework_notify_enabled` 可关）；
   程序打盹超过 2 分钟宽容窗就当错过、不再补弹；凌晨跨天自动沉底
+  > 后续版本已整体下线：按时段置顶/沉底的排位与到点提醒都已取消，提交时间只做截止标注，
+  > `HomeworkDueWatcher.cs` 随之删除（2026-12）。
 - 设置页「作业」页是**卡片编辑器**：一科一色、卡片可拖动排序（鼠标 + 触屏）、
   每条自带提交时间下拉框；与独立「编辑作业」窗口共用 `HomeworkDueOptions` 一份实现
 - 历史快照恢复 / CSV·JSON 导入导出都带上提交时间字段

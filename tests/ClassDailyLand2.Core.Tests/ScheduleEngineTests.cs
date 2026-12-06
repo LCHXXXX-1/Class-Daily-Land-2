@@ -281,6 +281,22 @@ public class ScheduleEngineTests
         Assert.Equal("ongoing", s.Status);
         Assert.Equal(45 * 60, s.RemainSec);    // 到次日 00:40
         Assert.Equal(52 * 60, s.DurationSec);  // 含 2 分钟提前量
+        Assert.False(s.FromPreviousDay);       // 今天开课的实例
+    }
+
+    [Fact]
+    public void CrossMidnightFromYesterday_IsFlagged()
+    {
+        var sf = new ScheduleFile { Active = "夜校" };
+        var t = new Timetable { Periods = { new Period("晚自习", "23:50", "00:40") } };
+        t.SetRow(0, new[] { "数学", "", "", "", "", "", "" });   // 只有周一有课
+        sf.Timetables["夜校"] = t;
+
+        // 周二 00:15：周一 23:50 那节课还没下课
+        var s = Engine(sf.Normalize()).Compute(Monday(23, 55).AddMinutes(20), advanceMinutes: 2);
+        Assert.Equal("ongoing", s.Status);
+        Assert.True(s.FromPreviousDay);
+        Assert.Equal("数学", s.Course);
     }
 
     // ——— 临时调课 ———

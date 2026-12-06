@@ -5,10 +5,10 @@
     <StackPanel>
         <TextBlock Style="{StaticResource PageTitle}" Text="日志" />
         <TextBlock Style="{StaticResource PageLead}"
-                   Text="应用运行的每一个细节：文件读写、课表计算、设置变更、插件生命周期与内置集成。同步写入 app.log。" />
+                   Text="记录应用运行的全部细节：文件读写、课表计算、设置变更、插件生命周期与内置集成，并同步写入 app.log。" />
 
         <fl:SettingGroup Title="筛选与操作" Icon="{StaticResource Icon.Tune}">
-            <fl:SettingRow Title="级别过滤" Hint="TRACE 是最详细一级：每次文件读写、每次课表计算都在这一级">
+            <fl:SettingRow Title="级别过滤" Hint="TRACE 为最详细级别：每次文件读写与课表计算均记录于该级别">
                 <ComboBox x:Name="LevelBox" Width="200" SelectionChanged="OnFilterChanged" SelectedIndex="0">
                     <ComboBoxItem Content="全部（含 TRACE）" Tag="0" />
                     <ComboBoxItem Content="仅 INFO 及以上" Tag="1" />
@@ -16,14 +16,14 @@
                     <ComboBoxItem Content="仅 ERROR" Tag="3" />
                 </ComboBox>
             </fl:SettingRow>
-            <fl:SettingRow Title="内容过滤" Hint="按关键字筛选，比如「文件读」「课表计算」「plugin」">
+            <fl:SettingRow Title="内容过滤" Hint="按关键字筛选，例如「文件读」「课表计算」「plugin」">
                 <TextBox x:Name="FilterBox" Width="200" Style="{StaticResource SearchTextBox}"
                          Tag="输入关键字过滤" TextChanged="OnFilterChanged" />
             </fl:SettingRow>
-            <fl:SettingRow Title="自动滚动到底部" Hint="新日志进来时始终停在最新一行">
+            <fl:SettingRow Title="自动滚动到底部" Hint="有新日志时始终停留在最新一行">
                 <fl:FluentToggle x:Name="AutoScrollToggle" IsChecked="True" Label="自动滚动" />
             </fl:SettingRow>
-            <fl:SettingRow Title="内存保留条数" Hint="超出后丢弃最旧的。调小会立刻生效；磁盘 app.log 按体积另外截断">
+            <fl:SettingRow Title="内存保留条数" Hint="超出后丢弃最旧条目；调小立即生效；磁盘 app.log 另按体积截断">
                 <ComboBox x:Name="CapacityBox" Width="160" SelectionChanged="OnCapacityChanged">
                     <ComboBoxItem Content="500 条" Tag="500" />
                     <ComboBoxItem Content="1000 条" Tag="1000" />
@@ -64,7 +64,7 @@
                     Padding="12,0" Click="OnClear" />
             <Button x:Name="ClearLogsButton" Content="清除日志" Style="{StaticResource SubtleButton}"
                     Padding="12,0" Margin="8,0,0,0" Click="OnClearLogs"
-                    ToolTip="删除 app.log 与所有自动保存的报错日志（error-*.log）" />
+                    ToolTip="删除 app.log 及所有自动保存的错误日志（error-*.log）" />
             <Button x:Name="OpenFileButton" Content="打开 app.log" Style="{StaticResource SubtleButton}"
                     Padding="12,0" Margin="8,0,0,0" Click="OnOpenFile" />
             <Button x:Name="ExportButton" Content="导出当前视图…" Style="{StaticResource SubtleButton}"

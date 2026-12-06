@@ -16,9 +16,10 @@ public sealed partial class PluginManifest
     /// 宿主实现的契约大版本。清单里 apiVersion 大于它的插件拒绝加载。
     /// v2 相对 v1 只**新增**了「插件设置页」（RegisterSettings / SettingChanged），
     /// v3 相对 v2 只**新增**了「主窗区块图形」（BoardSection.Art / BoardArt），
-    /// 老插件（apiVersion = 1 / 2）照旧能跑。
+    /// v4 相对 v3 只**新增**了「岛小部件」（RegisterIslandWidget / IslandWidgetSpec），
+    /// 并取消了副岛显示位（注册仍接受、不再显示）。老插件（apiVersion = 1 / 2 / 3）照旧能跑。
     /// </summary>
-    public const int HostApiVersion = 3;
+    public const int HostApiVersion = 4;
 
     public string Id { get; init; } = "";
     public string Name { get; init; } = "";
@@ -92,9 +93,13 @@ public sealed partial class PluginManifest
 
         var entry = (dto.Entry ?? "").Trim();
         if (entry.Length == 0) { error = "缺少 entry（入口 dll 文件名）。"; return false; }
-        if (entry.Contains('/') || entry.Contains('\\') || entry.Contains(".."))
+        // ★ 必须是**纯文件名**：旧检查放过了 "C:evil.dll" —— 盘符 + 冒号是 NTFS 数据流/
+        //   驱动器相对路径的语法（"C:foo" 相对 C 当前目录解析），能跳出插件目录。
+        //   这里用"文件名还原"总闸：任何路径分隔符、冒号、UNC、.. 都会让结果 ≠ 原串。
+        if (entry.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+            Path.GetFileName(entry) != entry)
         {
-            error = $"entry「{entry}」不合法：只能是插件目录下的文件名。";
+            error = $"entry「{entry}」不合法：只能是插件目录下的文件名（不允许路径、盘符、冒号）。";
             return false;
         }
         if (!entry.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))

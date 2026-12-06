@@ -79,9 +79,18 @@ public sealed class AppSettings
         new("island_alert_hold_ms", ValueKind.Int, 600, 200, 10000),
         new("island_hide_on_fullscreen", ValueKind.Bool, true),
         new("island_wake_animation", ValueKind.Bool, true),
-        new("show_sub_island", ValueKind.Bool, true),
-        new("sub_island_default_collapsed", ValueKind.Bool, true),
-        new("sub_island_auto_collapse_sec", ValueKind.Int, 8, 0, 600),
+        // 岛小部件（v4）：天气开关 + 用户添加的小部件列表（JSON 数组字符串，见 IslandWidgetStore）
+        new("island_show_weather", ValueKind.Bool, true),
+        new("island_widgets", ValueKind.Str, "[]"),
+        // 岛上小部件文字大小（DIP）：默认 11，与改造前一致
+        new("island_widget_font", ValueKind.Int, 11, 9, 20),
+        // 左侧课程文案字号（DIP）：默认 14（= 旧版"小部件 11 + 3"），与小部件字号**分开调**
+        new("island_core_font", ValueKind.Int, 14, 10, 28),
+        // 防挡与防误触（v4）：拖动避让 / 标题栏重叠沉底 / 最大化缩回紧凑 / 单击渐隐 3 秒
+        new("island_guard_drag", ValueKind.Bool, true),
+        new("island_guard_overlap", ValueKind.Bool, true),
+        new("island_guard_maximize", ValueKind.Bool, true),
+        new("island_click_fade", ValueKind.Bool, true),
 
         // —— 课表与提醒 ——
         new("schedule_advance_minutes", ValueKind.Int, 2, 0, 60),     // 提前提醒
@@ -95,7 +104,7 @@ public sealed class AppSettings
 
         // —— 媒体（内置集成：主岛媒体片段）——
         new("audio_enabled", ValueKind.Bool, true),
-        new("audio_show_on", ValueKind.Str, "main"),                  // main / sub
+        new("audio_show_on", ValueKind.Str, "main"),                  // main（v4 起副岛取消，旧值 sub 按 main 处理）
         new("audio_hide_after_sec", ValueKind.Int, 5, 0, 120),
         new("audio_max_width", ValueKind.Int, 240, 120, 400),
         new("audio_show_title", ValueKind.Bool, true),
@@ -124,9 +133,9 @@ public sealed class AppSettings
 
         // —— 天气（内置集成：实时天气 + 天气动画）——
         new("weather_enabled", ValueKind.Bool, true),
-        new("weather_show_on", ValueKind.Str, "sub"),                  // sub / main / off
+        new("weather_show_on", ValueKind.Str, "island"),               // island / main / off（旧值 sub 加载时迁移为 island）
         new("weather_refresh_sec", ValueKind.Int, 900, 300, 3600),      // 实况刷新间隔
-        new("weather_idle_collapse_sec", ValueKind.Int, 300, 0, 3600),  // 副岛多久没操作收成圆，0=不收
+        new("weather_idle_collapse_sec", ValueKind.Int, 300, 0, 3600),  // 保留键（副岛已取消，不再使用）
         new("weather_animations", ValueKind.Bool, true),                // 关掉只画静态图形
 
         // —— 关于 ——
@@ -155,7 +164,8 @@ public sealed class AppSettings
         {
             "show_island", "island_top_margin", "island_countdown_sec", "island_alert_width",
             "island_alert_hold_ms", "island_hide_on_fullscreen", "island_wake_animation",
-            "show_sub_island", "sub_island_default_collapsed", "sub_island_auto_collapse_sec",
+            "island_show_weather", "island_widgets", "island_widget_font", "island_core_font",
+            "island_guard_drag", "island_guard_overlap", "island_guard_maximize", "island_click_fade",
         },
         [PageSchedule] = new[] { "schedule_advance_minutes", "schedule_time_offset_seconds", "weekend_custom_schedule" },
         [PageHomework] = new[] { "homework_show_date", "homework_history_days", "homework_notify_enabled" },

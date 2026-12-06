@@ -23,7 +23,7 @@ public sealed record MediaDisplay(
 ///   · **上课期间整块隐藏并停掉后台轮询**，下课后自动恢复（省电也避免干扰）。
 ///
 /// 设置项（settings.json）：
-///   audio_enabled / audio_show_on(main|sub) / audio_hide_after_sec / audio_max_width / audio_show_title
+///   audio_enabled / audio_show_on(main，旧值 sub 按 main) / audio_hide_after_sec / audio_max_width / audio_show_title
 /// </summary>
 public sealed class AudioService : IDisposable
 {
@@ -46,7 +46,7 @@ public sealed class AudioService : IDisposable
         _bridge.Sampled += OnSampled;
     }
 
-    /// <summary>桥不可用（找不到 powershell.exe）时整个功能自动降级。</summary>
+    /// <summary>桥不可用（系统版本低于 Win10 1809）时整个功能自动降级。</summary>
     public static bool Available => SmtcBridge.Available;
 
     public bool Enabled { get; private set; } = true;
@@ -64,9 +64,9 @@ public sealed class AudioService : IDisposable
     {
         get
         {
-            if (!SmtcBridge.Available) return "媒体桥不可用：找不到 Windows PowerShell。";
+            if (!SmtcBridge.Available) return "媒体桥不可用：需要 Windows 10 1809 或更高版本。";
             if (!Enabled) return "已停用媒体显示。";
-            if (_inClass) return "上课中：已隐藏并停止轮询。";
+            if (_inClass) return "上课中：已隐藏并释放媒体会话。";
             var info = _current;
             if (info is { HasContent: true })
                 return $"当前媒体：{info.Title}" +
@@ -81,7 +81,7 @@ public sealed class AudioService : IDisposable
     public void ApplySettings(SettingsManager s)
     {
         Enabled = s.Bool("audio_enabled");
-        ShowOn = string.Equals(s.Str("audio_show_on"), "sub", StringComparison.OrdinalIgnoreCase) ? "sub" : "main";
+        ShowOn = "main";   // 副岛已取消（v4）：旧值 sub 一律按主岛处理
         HideAfterSec = Math.Clamp(s.Int("audio_hide_after_sec"), 0, 120);
         MaxWidth = Math.Clamp(s.Int("audio_max_width"), 120, 400);
         ShowTitle = s.Bool("audio_show_title");
@@ -98,12 +98,12 @@ public sealed class AudioService : IDisposable
 
         if (shouldRun && !_bridge.Running)
         {
-            _log.Trace("[媒体] 启动 SMTC 后台轮询");
-            _bridge.Start();
+            // 只在真正发起了初始化时记一条：冷却中的失败重试不该每秒刷一行日志
+            if (_bridge.Start()) _log.Trace("[媒体] 启动系统媒体会话监听");
         }
         else if (!shouldRun && _bridge.Running)
         {
-            _log.Trace($"[媒体] 停止 SMTC 后台轮询（启用={Enabled}，上课中={_inClass}，桥可用={SmtcBridge.Available}）");
+            _log.Trace($"[媒体] 释放系统媒体会话（启用={Enabled}，上课中={_inClass}，桥可用={SmtcBridge.Available}）");
             _bridge.Stop();
         }
 

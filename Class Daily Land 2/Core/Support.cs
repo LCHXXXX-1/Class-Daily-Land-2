@@ -68,6 +68,19 @@ public sealed class Logger
         get { lock (Sync) return _recent.ToArray(); }
     }
 
+    // ———— 磁盘批量落盘 ————
+    // 原来每一行都在**调用线程**同步 AppendAllText。数据目录一旦落在 OneDrive 这类
+    // 同步目录（或遇上杀软实时扫描），单行写盘的耗时完全不可控 —— 实测能把灵动岛
+    // 的连续动画帧打出 100~500ms 的空洞（app.log 里 [帧] 掉帧记录与每秒 TRACE 同频）。
+    // 现在：普通行进内存队列，后台 800ms 一批落盘；WARN/ERROR 立刻落盘（崩了也留得下）；
+    // 内存环形缓冲与 LineAppended 仍保持同步，日志页体验不变。
+    readonly object _queueGate = new();
+    readonly Queue<string> _pending = new();
+    System.Threading.Timer? _drain;
+
+    // 「清除日志」的代数：批次入队时记下、落盘前比对，不一致说明中间被清空过就丢弃这批
+    long _gen;
+
     /// <summary>清空内存里的最近日志（不动磁盘 app.log）。</summary>
     public void ClearRecent()
     {
@@ -94,6 +107,10 @@ public sealed class Logger
         // 文件操作走 _ioLock：别在别人写到一半时把 app.log 删了
         lock (_ioLock)
         {
+            // 批量落盘后队列里可能还压着没写的行：不丢掉的话删完文件它们又会被补写回来，
+            // "清除日志"就白清了。改代数是为了同时作废**已经离开队列、正堵在 _ioLock 上
+            // 等着写**的那一批 —— 只清 _pending 拦不住它（表现是删完日志还剩几十行旧内容）。
+            lock (_queueGate) { _pending.Clear(); _gen++; }
             if (File.Exists(_path))
             {
                 try
@@ -317,20 +334,76 @@ public sealed class Logger
             while (_recent.Count > _capacity) _recent.Dequeue();
         }
 
-        // ★ 磁盘写挪到独立的 _ioLock 里：原来 AppendAllText 和整读整写的截断检查
-        //   都压在全局 Sync 内，UI 线程每秒打几条 TRACE 时，日志页读 RecentLines、
-        //   ClearAll、别的线程记日志全都要陪着磁盘 IO 一起等。
-        //   行序仍由 _ioLock 保证（内存入队顺序与落盘顺序可能差一位，日志可接受）。
+        bool hot = level is "WARN" or "ERROR";
+        lock (_queueGate)
+        {
+            _pending.Enqueue(line);
+            // 首次写日志才起后台泵；800ms 一批，正常每秒几条 TRACE 完全不会排队积压。
+            // Shutdown 之后不再起泵（否则定时器会在"进程退出"那几行之后又唤醒一次写盘），
+            // 改成就地同步落盘 —— 收尾阶段的日志必须当场进文件。
+            if (!_closed)
+                _drain ??= new System.Threading.Timer(_ => FlushDisk(), null, 800, 800);
+        }
+        // 告警/错误必须抢在崩溃前落盘，这两级就地冲刷（本来就稀有，不心疼这一次同步写）
+        if (hot || _closed) FlushDisk();
+
+        try { LineAppended?.Invoke(line); }
+        catch { /* 订阅方异常不能影响业务 */ }
+    }
+
+    /// <summary>
+    /// 进程收尾时调用：停掉后台落盘泵，并把队列里剩下的日志一次写进 app.log。
+    /// 批量落盘之后没有这一步，"退出 / 收尾完成 / 进程退出"这几行几乎必然丢 ——
+    /// 而那正是判断"上次是不是异常结束"最需要的尾巴。调用之后再写的日志走同步落盘。
+    /// </summary>
+    public void Shutdown()
+    {
+        System.Threading.Timer? pump;
+        lock (_queueGate)
+        {
+            _closed = true;
+            pump = _drain;
+            _drain = null;
+        }
+
+        // 先放定时器再冲刷：Dispose 不带 waitHandle，不会在这儿等回调跑完；
+        // 即便有并发 FlushDisk 也在 _ioLock 上排队，行序不会乱。
+        try { pump?.Dispose(); } catch { /* 收尾路径不抛 */ }
+        FlushDisk();
+    }
+
+    bool _closed;
+
+    /// <summary>
+    /// 把排队的日志行一次性追加到 app.log（截断检查也在这里，每 200 行查一次）。
+    /// 后台定时器与热路径冲刷共用；没活时直接返回。
+    /// </summary>
+    public void FlushDisk()
+    {
+        string[] batch;
+        long gen;
+        lock (_queueGate)
+        {
+            if (_pending.Count == 0) return;
+            batch = _pending.ToArray();
+            gen = _gen;
+            _pending.Clear();
+        }
+
+        // ★ 磁盘 IO 只拿 _ioLock：内存入队与日志页读取（Sync）不再陪着磁盘等。
         lock (_ioLock)
         {
+            // 取批次之后、落盘之前被 ClearAll 追了代数 → 这批属于已清空的旧日志，丢掉
+            if (gen != _gen) return;
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-                File.AppendAllText(_path, line + Environment.NewLine, Encoding.UTF8);
+                File.AppendAllText(_path,
+                    string.Join(Environment.NewLine, batch) + Environment.NewLine, Encoding.UTF8);
 
-                // 截断检查每 200 行做一次：TRACE 全开时每秒好几行，
-                // 逐行 stat + 读整个 512KB 文件会把写日志变成性能热点。
-                if (++_writesSinceRotate >= 200)
+                // 截断检查每 200 行做一次：批量写之后一次顶原来的一批，计数按行数累加。
+                _writesSinceRotate += batch.Length;
+                if (_writesSinceRotate >= 200)
                 {
                     _writesSinceRotate = 0;
                     var info = new FileInfo(_path);
@@ -340,9 +413,6 @@ public sealed class Logger
             }
             catch { /* 日志失败不能影响业务 */ }
         }
-
-        try { LineAppended?.Invoke(line); }
-        catch { /* 订阅方异常不能影响业务 */ }
     }
 
     /// <summary>

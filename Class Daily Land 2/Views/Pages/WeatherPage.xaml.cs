@@ -17,7 +17,6 @@ namespace ClassDailyLand2.App.Views.Pages;
 public partial class WeatherPage : UserControl
 {
     bool _loading;
-    bool _previewBuilt;
     readonly DispatcherTimer _statusTimer = new() { Interval = TimeSpan.FromSeconds(1) };
 
     public WeatherPage()
@@ -34,16 +33,7 @@ public partial class WeatherPage : UserControl
             _loading = false;
 
             InitLocation();
-
-            // ★ 预览区只建一次：12 个 WeatherArt 各带一套 XAML 与循环动画，
-            //   每次切回本页都重建一遍 = 明显的一次顿挫（页面被 SettingsWindow 缓存着，
-            //   内容又不会变，重建纯粹是白花钱）。
-            if (!_previewBuilt)
-            {
-                _previewBuilt = true;
-                BuildPreview();
-            }
-
+            BuildPreview();
             UpdateStatus();
 
             // 定位与天气都是异步回来的，页面开着的时候每秒刷一次状态，

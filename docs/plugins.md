@@ -1,7 +1,7 @@
 # 插件开发指南（完整版）
 
 插件是**一个 .NET 程序集 + 一份 `plugin.json`**，装进 `plugins/<id>/` 就生效。
-宿主启动时反射加载它，然后把「灵动岛 / 副岛 / 下拉面板 / 班级日常主窗 / 托盘」里的
+宿主启动时反射加载它，然后把「灵动岛与岛小部件 / 下拉面板 / 班级日常主窗 / 托盘」里的
 若干**显示位**交给它填内容。
 
 插件跑在自己的 `AssemblyLoadContext` 里，所以：
@@ -19,9 +19,9 @@
 - [2. 第一个插件（10 分钟跑起来）](#2-第一个插件10-分钟跑起来)
 - [3. plugin.json 参考](#3-pluginjson-参考)
 - [4. 生命周期](#4-生命周期)
-- [5. 九个显示位详解](#5-九个显示位详解)
+- [5. 显示位详解](#5-显示位详解)
 - [6. 数据模型](#6-数据模型)
-- [7. API 全表（50 个成员）](#7-api-全表50-个成员)
+- [7. API 全表（52 个成员）](#7-api-全表52-个成员)
 - [8. 实战：写一个「下节课倒计时 + 天气」插件](#8-实战写一个下节课倒计时--天气插件)
 - [9. 打包与分发](#9-打包与分发)
 - [10. 调试手册](#10-调试手册)
@@ -290,13 +290,15 @@ dotnet build -c Release
 
 ### 3.4 apiVersion 语义
 
-| 宿主的 `ApiVersion` | 插件写 `apiVersion: 1` | 插件写 `apiVersion: 2` | 插件写 `apiVersion: 3` |
-| --- | --- | --- | --- |
-| `1.x` | ✅ 正常加载 | ❌ 拒绝："插件需要更新的宿主" | ❌ 拒绝 |
-| `2.x` | ✅ 正常加载 | ✅ 正常加载 | ❌ 拒绝 |
-| `3.x` | ✅ 正常加载 | ✅ 正常加载 | ✅ 正常加载 |
+| 宿主的 `ApiVersion` | 插件写 `apiVersion: 1` | 插件写 `apiVersion: 2` | 插件写 `apiVersion: 3` | 插件写 `apiVersion: 4` |
+| --- | --- | --- | --- | --- |
+| `1.x` | ✅ 正常加载 | ❌ 拒绝："插件需要更新的宿主" | ❌ 拒绝 | ❌ 拒绝 |
+| `2.x` | ✅ 正常加载 | ✅ 正常加载 | ❌ 拒绝 | ❌ 拒绝 |
+| `3.x` | ✅ 正常加载 | ✅ 正常加载 | ✅ 正常加载 | ❌ 拒绝 |
+| `4.x` | ✅ 正常加载 | ✅ 正常加载 | ✅ 正常加载 | ✅ 正常加载 |
 
-宿主**新增能力**时提升主版本（v2 = 插件自己的设置页，v3 = 主窗区块图形 `BoardArt`），
+宿主**新增能力**时提升主版本（v2 = 插件自己的设置页，v3 = 主窗区块图形 `BoardArt`，
+v4 = 灵动岛小部件 `RegisterIslandWidget`，同时取消副岛显示位），
 破坏性变更同样提升。每次提升都是**纯增量**：插件写的 apiVersion 只要不大于宿主版本就照旧加载，
 所以老插件在新宿主上永远能跑。
 
@@ -382,7 +384,7 @@ plugins/<id>/data/
 
 ---
 
-## 5. 九个显示位详解
+## 5. 显示位详解
 
 ### 5.1 主岛文案补充（`RegisterIslandText`）
 
@@ -443,24 +445,59 @@ public sealed record IslandBadge(string Text, BadgeTone Tone = BadgeTone.Default
 > **坑**：灾害预警接管胶囊时（红色倒计时条），徽标会被强制隐藏；
 > 媒体片段显示时也会让位。这两种情况是设计如此，不是 bug。
 
-### 5.4 副岛（`RegisterSubIsland`）
+### 5.4 灵动岛小部件（`RegisterIslandWidget`，v4 新增）
 
 ```csharp
-host.RegisterSubIsland(new SubIslandSpec(Func<SubIslandInfo?> Content, int Priority = 0));
+host.RegisterIslandWidget(new IslandWidgetSpec(
+    string Name,                      // 设置页「添加小部件」里显示的名字
+    Func<IslandWidgetValue?> Content, // 每秒求值；返回 null 时退回显示 Name
+    int Width = 0));                  // 0 = 按文本自动测宽；非 0 夹在 40~400
 
-public sealed record SubIslandInfo(string Title, string Value, double Progress = 0);
+public sealed record IslandWidgetValue(string Text, BadgeTone Tone = BadgeTone.Default);
 ```
 
-副岛平时收成 40×40 的小圆，点击展开成长条。
+与单值显示位不同，小部件**不做优先级竞争**：注册了就进设置页的候选目录，
+由用户决定加不加到岛上、加几个、排第几。岛的长度随已添加的小部件自动伸缩，
+分段之间以虚线分隔。用户把插件小部件拖进设置页的岛预览即可添加。
+
+内置候选还有：**日期时间**、**倒计时**、自定义文本与天气
+（「已在岛上」的分段可向下拖出岛外移除）。
+
+**日期时间**把原来的「日期」「时钟（时:分）」「时钟（含秒）」合成了一个：拖到岛上同样会弹出
+设置浮层，显示内容可选「日期 + 时间 / 仅日期 / 仅时间」，时间精度可选「精确到分 / 精确到秒」；
+只选日期时精度项自动禁用。旧版本留下的独立 `clock` / `date` 条目会在解析时自动迁移；
+若同时存有一个日期和一个时钟，会并成一条「日期+时间」，并保留时钟原来的精度。
+
+**倒计时**是一个可选类别的通用小部件：拖到岛上后会弹出设置浮层，类别可选
+高考 / 中考 / 期末考 / 自定义，目标日期与时间都能改（自定义类别还要填一个名称）。
+高考默认锁在 6 月 7 日 09:00，只有按下浮层里的红色「自定义高考时间」按钮才放开日期时间。
+中文案是「距离高考 115 天 09 时 00 分 00 秒」这种天/时/分/秒格式，每秒刷新；
+开考当天显示「高考进行中」，过完当天显示「高考已结束」。类别默认日期为高考 6/7、
+中考 6/15、期末考 1/10，时间都是 09:00；「已在岛上」的每一行右侧 ↑↓ 旁有设置齿轮，
+可随时重新打开同一个浮层改类别/时间，保存后岛上立刻重算。
+岛上字号分两项、各自独立：「课程文案字号」（10–28 px，左侧课程名/倒计时）与
+「小部件文字大小」（9–20 px，右侧小部件），天气图标随小部件字号等比缩放。
 
 | 字段 | 说明 |
 | --- | --- |
-| `Title` | 短标签（1~3 字），如 `天气`、`作业` |
-| `Value` | 主要数值，如 `晴 23°`、`3 项` |
-| `Progress` | 0~1，画成圆环里的进度点；不需要就给 0 |
+| `Name` | 候选列表与兜底显示用的名字，建议 2~6 字 |
+| `Content` | 当前要显示的一行文本；抛异常或返回 null 不会让岛开天窗，宿主退回 `Name` |
+| `Width` | 固定宽度（DIP）；给 0 让宿主按文本量宽，多数情况用 0 |
 
-> **坑**：`Title` 与 `Value` 都为空时，宿主认为"这一秒没内容"，副岛会回退到内置的当前课程。
-> 这是有意的回退，不是加载失败。
+> 插件被禁用 / 卸载时，它注册的小部件自动从候选目录消失；
+> 用户岛上已添加的对应分段会显示插件声明的 `Name` 兜底，不会崩溃。
+
+#### 已废弃：副岛（`RegisterSubIsland`）
+
+v4 起副岛窗口已取消。`RegisterSubIsland` / `SetSubIslandExpanded` 仍保留在契约里
+（老插件二进制兼容），注册仍被接受但**不再显示**，`SetSubIslandExpanded` 为空操作。
+新插件请改用 `RegisterIslandWidget`。
+
+```csharp
+// 旧写法（仍编译、仍加载，但不再显示）：
+host.RegisterSubIsland(new SubIslandSpec(Func<SubIslandInfo?> Content, int Priority = 0));
+public sealed record SubIslandInfo(string Title, string Value, double Progress = 0);
+```
 
 ### 5.5 下拉面板（`RegisterPanel`）
 
@@ -583,7 +620,7 @@ host.RegisterTrayAction(new TrayActionSpec("打开插件设置", () => host.Open
 
 ### 5.10 竞争规则
 
-**单值位**（岛文案 / 岛加长段 / 岛徽标 / 副岛 / 主窗徽标）
+**单值位**（岛文案 / 岛加长段 / 岛徽标 / 主窗徽标）
 
 1. 按 `Priority` 从大到小逐个问；
 2. 平级时**先注册者**优先；
@@ -667,7 +704,7 @@ public enum BadgeTone { Default, Accent, Success, Warning, Danger }
 
 ---
 
-## 7. API 全表（50 个成员）
+## 7. API 全表（52 个成员）
 
 ### 一、元信息与日志（8）
 
@@ -682,14 +719,15 @@ public enum BadgeTone { Default, Accent, Success, Warning, Danger }
 | `Warn` | `void Warn(string)` | 黄色 |
 | `Error` | `void Error(string)` | 红色 |
 
-### 二、显示位注册（11）
+### 二、显示位注册（12）
 
 | 成员 | 返回 | 备注 |
 | --- | --- | --- |
 | `RegisterIslandText(IslandTextSpec)` | 注册 id | 单值 |
 | `RegisterIslandExtra(IslandExtraSpec)` | 注册 id | 单值 |
 | `RegisterIslandBadge(IslandBadgeSpec)` | 注册 id | 单值 |
-| `RegisterSubIsland(SubIslandSpec)` | 注册 id | 单值 |
+| `RegisterIslandWidget(IslandWidgetSpec)` | 注册 id | **可多个**，用户自选添加（v4） |
+| `RegisterSubIsland(SubIslandSpec)` | 注册 id | 单值；v4 起不再显示（兼容保留） |
 | `RegisterPanel(PanelSpec)` | 注册 id | **可多个** |
 | `RegisterBoardSection(BoardSectionSpec)` | 注册 id | **可多个** |
 | `RegisterBoardBadge(BoardBadgeSpec)` | 注册 id | 单值 |
@@ -818,7 +856,7 @@ host.SettingChanged += (_, e) =>
 
 ## 8. 实战：写一个「下节课倒计时 + 天气」插件
 
-目标：主岛文案显示下节课还有多久，副岛显示天气与温度，下拉面板显示未来 3 小时。
+目标：主岛文案显示下节课还有多久，一个「天气」岛小部件显示天气与温度，下拉面板显示未来 3 小时。
 
 ### 8.1 痛点与设计
 
@@ -965,9 +1003,12 @@ public sealed class Plugin : IPlugin
             return tail is null ? _weatherText : tail + " · " + _weatherText;
         }, Priority: 5));
 
-        // ② 副岛：天气
-        host.RegisterSubIsland(new SubIslandSpec(() =>
-            _weatherText is null ? null : new SubIslandInfo("天气", _weatherText)));
+        // ② 岛小部件（v4）：注册后由用户决定加不加、排在哪
+        host.RegisterIslandWidget(new IslandWidgetSpec(
+            Name: "天气",
+            Content: () => _weatherText is null
+                ? null
+                : new IslandWidgetValue($"☀ {_weatherText}")));
 
         // ③ 下拉面板：未来 3 小时
         host.RegisterPanel(new PanelSpec("天气", 200, () =>
@@ -1325,9 +1366,9 @@ if (host.ApiVersion >= new Version(1, 1))
 
 | 项 | 值 |
 | --- | --- |
-| 契约 `ApiVersion` | `1.0` |
-| 显示位 | 9 个注册点 |
-| `IPluginHost` 成员 | 48 |
+| 契约 `ApiVersion` | `4.0` |
+| 显示位 | 10 个注册点（副岛位兼容保留但不再显示） |
+| `IPluginHost` 成员 | 52 |
 
 ---
 
@@ -1346,7 +1387,7 @@ if (host.ApiVersion >= new Version(1, 1))
 | 改完 dll 没生效 | 还在跑旧 ALC | 点「重载」；报占用就先「禁用」再「启用」 |
 | 重载后日志打两遍 | 旧实例没 `Shutdown`，事件没退订 | `Shutdown` 里退订事件、`Cancel` 后台线程 |
 | 下拉面板不显示 | 总宽超过屏幕 80%，插件面板被丢弃 | 把 `Width` 调小（200~260 更稳） |
-| 副岛不显示 | 回调 null，或设置里 `show_sub_island` 关了 | 检查返回值与设置 |
+| 岛小部件没出现 | 注册回调一直返回 null，或用户没在「设置 → 灵动岛」把它拖上岛 | 先看设置页候选卡是否在；再看返回值 |
 | 主岛徽标压到文字 | 同时注册了 `IslandExtra` 但 `Width` 太小 | 调大 `IslandExtra.Width` |
 | 主岛文字被截断/跑马灯 | 文案太长 | 压到 12 个汉字以内 |
 | 时间判断错位 | 用了 `DateTime.Now` | 改用 `host.Now` |
@@ -1403,7 +1444,7 @@ if (host.ApiVersion >= new Version(1, 1))
 所有面板加上「今日课程」的总宽不能超过屏幕 80%，超了会**从右往左**丢插件面板。把 `Width` 压到 200~260。
 
 **Q：`Priority` 什么时候有用？**
-只在**单值位**（岛文案 / 加长段 / 徽标 / 副岛 / 主窗徽标）上。多值位不竞争，只看 `Order`。
+只在**单值位**（岛文案 / 加长段 / 徽标 / 主窗徽标）上。多值位不竞争，只看 `Order`。
 
 **Q：能同时注册多个 `RegisterPanel` 吗？**
 可以，会并排显示（但总宽限制同上）。岛文案、徽标这些单值位注册多次只有赢家生效。

@@ -22,17 +22,40 @@ public sealed class HomeworkManager
     public void Load()
     {
         var existed = File.Exists(_paths.Homework);
-        Items = AtomicJson.Read(_paths.Homework, Defaults.CreateHomework) ?? new List<HomeworkItem>();
+        Items = AtomicJson.Read(_paths.Homework, Defaults.CreateHomework, out var readFailed) ?? new List<HomeworkItem>();
+        _degraded = readFailed;
         Logger.Current?.Trace($"[作业] 加载完成：{Items.Count} 条（首次运行：{!existed}）");
-        if (!existed) Save();
+        if (!existed && !readFailed) Save();
+        if (readFailed)
+            Logger.Current?.Warn("[作业] homework.json 暂时读不出，内存暂用默认；磁盘恢复可读前不会回写");
     }
+
+    /// <summary>homework.json 本次"读不动"：恢复前禁止写回（同 SettingsManager 护栏）。</summary>
+    bool _degraded;
 
     public void Save()
     {
         if (_batching) return;   // 批量进行中：收尾时会补一次统一写盘
+        if (_degraded && !TryRecoverFromDisk()) return;
         Logger.Current?.Trace($"[作业] 保存 {Items.Count} 条作业并广播 Changed");
         AtomicJson.Write(_paths.Homework, Items);
         Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>恢复可读 → 以磁盘作业列表为准（本次会话改动丢弃并记日志）；仍读不动 → 放弃写盘。</summary>
+    bool TryRecoverFromDisk()
+    {
+        var fresh = AtomicJson.Read(_paths.Homework, Defaults.CreateHomework, out var stillFailed);
+        if (stillFailed)
+        {
+            Logger.Current?.Error("[作业] homework.json 仍读不出，放弃本次保存（防止默认列表覆盖已有作业）");
+            return false;
+        }
+        _degraded = false;
+        Logger.Current?.Warn("[作业] homework.json 恢复可读：以磁盘数据为准，本次会话在默认值上的改动已丢弃");
+        Items = fresh ?? new List<HomeworkItem>();
+        Changed?.Invoke(this, EventArgs.Empty);
+        return false;   // 内存已与磁盘对齐，无需再写这一次
     }
 
     /// <summary>
@@ -122,10 +145,44 @@ public sealed class StudentOnDuty
     public void Load()
     {
         var existed = File.Exists(_paths.Name);
-        Names = AtomicJson.Read(_paths.Name, Defaults.CreateNames) ?? new List<string>();
-        Config = AtomicJson.Read(_paths.Config, Defaults.CreateDuty) ?? new DutyConfig();
+        Names = AtomicJson.Read(_paths.Name, Defaults.CreateNames, out var namesFailed) ?? new List<string>();
+        Config = AtomicJson.Read(_paths.Config, Defaults.CreateDuty, out var configFailed) ?? new DutyConfig();
+        _namesDegraded = namesFailed;
+        _configDegraded = configFailed;
         RollOverIfNeeded(DateTime.Today);
-        if (!existed) SaveNames();
+        if (!existed && !namesFailed) SaveNames();
+    }
+
+    /// <summary>name.json / config.json 各自"读不动"标记：恢复前禁止写回（同 SettingsManager 护栏）。</summary>
+    bool _namesDegraded, _configDegraded;
+
+    /// <summary>名单文件恢复可读 → 采用磁盘内容并让本次写盘作废；仍读不动 → 跳过。恒返回 false。</summary>
+    bool TryRecoverNames()
+    {
+        var fresh = AtomicJson.Read(_paths.Name, Defaults.CreateNames, out var stillFailed);
+        if (stillFailed)
+        {
+            Logger.Current?.Error("[值日] name.json 仍读不出，放弃写名单（防止默认名单覆盖已有数据）");
+            return false;
+        }
+        _namesDegraded = false;
+        Logger.Current?.Warn("[值日] name.json 恢复可读：以磁盘名单为准，本次会话改动已丢弃");
+        Names = fresh ?? new List<string>();
+        return false;
+    }
+
+    bool TryRecoverConfig()
+    {
+        var fresh = AtomicJson.Read(_paths.Config, Defaults.CreateDuty, out var stillFailed);
+        if (stillFailed)
+        {
+            Logger.Current?.Error("[值日] config.json 仍读不出，放弃写值日配置（防止默认配置覆盖已有数据）");
+            return false;
+        }
+        _configDegraded = false;
+        Logger.Current?.Warn("[值日] config.json 恢复可读：以磁盘配置为准，本次会话改动已丢弃");
+        Config = fresh ?? new DutyConfig();
+        return false;
     }
 
     /// <summary>新的一天自动换下一位值日生（与原版行为一致）。</summary>
@@ -164,16 +221,22 @@ public sealed class StudentOnDuty
 
     public void SetNames(IEnumerable<string> names)
     {
+        if (_namesDegraded && !TryRecoverNames()) return;   // 降级期间：恢复即采用磁盘，本次编辑作废
         Names = names.Select(n => (n ?? "").Trim()).Where(n => n.Length > 0).ToList();
         Config.CurrentIndex = Wrap(Config.CurrentIndex);
         AtomicJson.Write(_paths.Name, Names);
         SaveConfig();
     }
 
-    public void SaveNames() => AtomicJson.Write(_paths.Name, Names);
+    public void SaveNames()
+    {
+        if (_namesDegraded && !TryRecoverNames()) return;
+        AtomicJson.Write(_paths.Name, Names);
+    }
 
     void SaveConfig()
     {
+        if (_configDegraded && !TryRecoverConfig()) return;
         AtomicJson.Write(_paths.Config, Config);
         Changed?.Invoke(this, EventArgs.Empty);
     }
@@ -189,9 +252,11 @@ public sealed class AgreementManager
 
     public void Load()
     {
-        var existed = File.Exists(_paths.Agreement);
-        Agreed = AtomicJson.Read(_paths.Agreement, () => new AgreementFile()).Agreed;
-        if (!existed) AtomicJson.Write(_paths.Agreement, new AgreementFile());
+        var file = AtomicJson.Read(_paths.Agreement, () => new AgreementFile(), out var readFailed);
+        Agreed = file.Agreed;
+        // 读不动 ≠ 没签过：不做"首次写出"，也不翻转 Agreed 的持久值
+        if (!readFailed && !File.Exists(_paths.Agreement))
+            AtomicJson.Write(_paths.Agreement, new AgreementFile());
     }
 
     public void Agree()
