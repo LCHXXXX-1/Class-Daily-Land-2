@@ -48,7 +48,7 @@ public sealed class GaokaoPlugin : IPlugin
                     Key: "show_on_island",
                     Label: "也在主岛显示",
                     Kind: SettingFieldKind.Toggle,
-                    Hint: "开启后灵动岛文案位多一句「高考 N 天」；与其它插件同时注册时按优先级让位。",
+                    Hint: "开启后岛上多一枚「高考 N 天」小部件，可在「设置 → 灵动岛」拖到任意位置。",
                     DefaultValue: "false"),
             },
             Summary: Summary));
@@ -60,9 +60,12 @@ public sealed class GaokaoPlugin : IPlugin
 
         host.RegisterPanel(new PanelSpec("高考倒计时", 240, BuildLines));
 
-        host.RegisterIslandText(new IslandTextSpec(
-            () => _showOnIsland ? $"高考 {DaysLeft(host)} 天" : null,
-            Priority: 0));
+        // v4：以"岛小部件"的形式提供，用户可在「设置 → 灵动岛」把它拖到岛上的任意位置
+        host.RegisterIslandWidget(new IslandWidgetSpec(
+            Name: "高考",
+            Content: () => _showOnIsland
+                ? new IslandWidgetValue($"高考 {DaysLeft(host)} 天")
+                : null));
 
         host.RegisterTrayAction(new TrayActionSpec(
             "高考倒计时 · 设置届别",

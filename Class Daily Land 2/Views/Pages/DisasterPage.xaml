@@ -5,27 +5,27 @@
     <StackPanel>
         <TextBlock Style="{StaticResource PageTitle}" Text="灾害预警" />
         <TextBlock Style="{StaticResource PageLead}"
-                   Text="地震预警倒计时与气象灾害提醒：地震时主岛会变成红色倒计时条" />
+                   Text="地震预警倒计时与气象灾害提醒；地震发生时，灵动岛会切换为红色倒计时条" />
 
         <fl:SettingGroup Title="总开关" Icon="{StaticResource Icon.Shield}" TileColor="#FFC42B1C">
             <fl:SettingRow Title="启用灾害预警" Hint="关闭后不再请求任何数据源">
                 <fl:FluentToggle IsChecked="{Binding DisasterEnabled, Mode=TwoWay}" Label="灾害预警" />
             </fl:SettingRow>
             <fl:SettingRow Title="地震时用红色倒计时条接管主岛"
-                           Hint="点一下胶囊 = 确认收起，恢复上课显示">
+                           Hint="单击胶囊即确认，预警收起后恢复上课显示">
                 <fl:FluentToggle IsChecked="{Binding DisasterBannerEnabled, Mode=TwoWay}" Label="红条接管" />
             </fl:SettingRow>
-            <fl:SettingRow Title="弹系统提醒" Hint="同一事件按 uid 去重，等级升级会再提醒一次">
+            <fl:SettingRow Title="弹系统提醒" Hint="同一事件按 uid 去重；等级升级时再次提醒">
                 <fl:FluentToggle IsChecked="{Binding DisasterNotifyEnabled, Mode=TwoWay}" Label="系统提醒" />
             </fl:SettingRow>
         </fl:SettingGroup>
 
         <fl:SettingGroup Title="地震预警" Icon="{StaticResource Icon.Warning}" TileColor="#FFFF9F0A"
-                         Note="主源 ICL（成都高新减灾研究所），失败自动切备源 Wolfx">
+                         Note="主数据源为 ICL（成都高新减灾研究所），请求失败时自动切换备用源 Wolfx">
             <fl:SettingRow Title="启用地震预警">
                 <fl:FluentToggle IsChecked="{Binding DisasterQuakeEnabled, Mode=TwoWay}" Label="地震预警" />
             </fl:SettingRow>
-            <fl:SettingRow Title="烈度阈值" Hint="低于该预估烈度不打扰">
+            <fl:SettingRow Title="烈度阈值" Hint="预估烈度低于该值时不提示">
                 <ComboBox x:Name="ThresholdBox" Width="150" SelectionChanged="OnThresholdChanged">
                     <ComboBoxItem Content="1.0" Tag="10" />
                     <ComboBoxItem Content="2.0（默认）" Tag="20" />
@@ -38,7 +38,7 @@
                 <fl:NumberBox Minimum="3" Maximum="120" Step="1" Suffix=" 秒"
                               Value="{Binding DisasterQuakeIntervalSec, Mode=TwoWay}" Label="轮询间隔" />
             </fl:SettingRow>
-            <fl:SettingRow Title="小震占用时长" Hint="未达红色等级时，红条最多占用这么久；0 = 完全不占用">
+            <fl:SettingRow Title="小震占用时长" Hint="未达红色等级时，预警条最长占用该时长；0 表示不占用">
                 <fl:NumberBox Minimum="0" Maximum="120" Step="1" Suffix=" 秒"
                               Value="{Binding DisasterSmallHoldSec, Mode=TwoWay}" Label="小震占用时长" />
             </fl:SettingRow>
@@ -56,24 +56,24 @@
         </fl:SettingGroup>
 
         <fl:SettingGroup Title="位置" Icon="{StaticResource Icon.Calendar}" TileColor="#FF107C10"
-                         Note="位置统一在「设置 → 天气」里管（自动定位 + 省/市/区 + 手填经纬度）；天气、气象预警、地震倒计时共用同一套坐标">
-            <fl:SettingRow Title="当前位置" Hint="地震倒计时按你与震中的距离算，所以位置必须准">
+                         Note="位置统一在「设置 → 天气」中设置（自动定位、省/市/区选择或手动填写经纬度）；天气、气象预警与地震倒计时共用同一套坐标">
+            <fl:SettingRow Title="当前位置" Hint="地震倒计时按当前位置与震中的直线距离计算，位置需保持准确">
                 <StackPanel Orientation="Horizontal">
                     <TextBlock x:Name="LocationText" MaxWidth="320" TextWrapping="Wrap"
                                VerticalAlignment="Center" Text="—"
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                    <Button Content="去「天气」里改…" Click="OnGoWeatherLocation" Margin="10,0,0,0"
+                    <Button Content="去「天气」中修改…" Click="OnGoWeatherLocation" Margin="10,0,0,0"
                             Style="{StaticResource SubtleButton}" Padding="10,3,10,4" />
                 </StackPanel>
             </fl:SettingRow>
-            <fl:SettingRow Title="状态卡片" Hint="没有预警时也在下拉面板里显示数据源状态">
+            <fl:SettingRow Title="状态卡片" Hint="无预警时，下拉面板中仍显示数据源状态">
                 <fl:FluentToggle IsChecked="{Binding DisasterShowStatusCard, Mode=TwoWay}" Label="状态卡片" />
             </fl:SettingRow>
         </fl:SettingGroup>
 
         <fl:SettingGroup Title="演练：地震" Icon="{StaticResource Icon.Warning}" TileColor="#FFFF9F0A"
-                         Note="震中按省/市/区查内嵌城市表；倒计时按震中到你当前位置的直线距离算 —— 选得越远，读秒越长">
-            <fl:SettingRow Title="震中" Hint="三行都留「默认」= 当前位置往西约 120 公里">
+                         Note="震中按省/市/区查内嵌城市表；倒计时按震中与当前位置的直线距离计算，距离越远，读秒越长">
+            <fl:SettingRow Title="震中" Hint="三行均选「默认」时，取当前位置以西约 120 公里">
                 <StackPanel Orientation="Horizontal">
                     <ComboBox x:Name="DrillProvinceBox" Width="110" SelectionChanged="OnDrillEpicenterChanged" />
                     <ComboBox x:Name="DrillCityBox" Width="120" Margin="6,0,0,0" SelectionChanged="OnDrillEpicenterChanged" />
@@ -95,7 +95,7 @@
                                   Value="10" Width="120" Margin="8,0,0,0" Label="深度" />
                 </StackPanel>
             </fl:SettingRow>
-            <fl:SettingRow Title="预计影响" Hint="选完震中立刻算，不用真的注入">
+            <fl:SettingRow Title="预计影响" Hint="选定震中后立即计算，无需实际注入预警">
                 <TextBlock x:Name="DrillPreviewText" MaxWidth="430" TextWrapping="Wrap"
                            FontSize="{DynamicResource FontSizeCaption}"
                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
@@ -104,7 +104,7 @@
         </fl:SettingGroup>
 
         <fl:SettingGroup Title="演练：气象" Icon="{StaticResource Icon.Info}" TileColor="#FF0F6CBD"
-                         Note="注入一条假预警，走和真实预警完全相同的链路：副岛被它占住、天气自动挤到作业窗口并在后面带上预警内容。上课中低于橙色的会被静默（既定规则）">
+                         Note="注入一条模拟预警，走与真实预警相同的链路：灵动岛被预警接管，天气移至作业窗口并附带预警内容。上课期间，低于橙色等级的预警将静默处理（既定规则）">
             <fl:SettingRow Title="类型 / 等级">
                 <StackPanel Orientation="Horizontal">
                     <ComboBox x:Name="DrillSignalBox" Width="130">

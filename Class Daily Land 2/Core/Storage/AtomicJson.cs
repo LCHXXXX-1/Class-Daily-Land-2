@@ -24,7 +24,16 @@ public static class AtomicJson
     static SemaphoreSlim LockFor(string path) =>
         Locks.GetOrAdd(Path.GetFullPath(path), _ => new SemaphoreSlim(1, 1));
 
-    public static void Write(string path, object value)
+    /// <param name="durable">
+    /// true（默认）= 写完强制刷盘（<c>FlushFileBuffers</c>），断电也不丢，用于设置 / 课表 / 作业
+    /// 这类用户数据。
+    ///
+    /// false = 只落到系统缓存就返回，用于**可重建的缓存**（天气、灾害、行情）。
+    /// 实测本机一次刷盘要 24–71ms（杀软实时扫描 + NTFS 日志），而缓存丢了只是重下一次；
+    /// 让缓存写去承担这个代价，等于拿用户的流畅换一份随时可以重算的数据，不划算。
+    /// 原子替换语义不变：仍然是"临时文件 → File.Replace"，断电最坏是回到上一份缓存。
+    /// </param>
+    public static void Write(string path, object value, bool durable = true)
     {
         var full = Path.GetFullPath(path);
         var dir = Path.GetDirectoryName(full)!;
@@ -51,7 +60,7 @@ public static class AtomicJson
                         Logger.Current?.Trace($"[文件写] 第 {attempt} 次重试 {full}（前次被占用，已退避 {40 * (attempt - 1)}ms）");
                     if (File.Exists(tmp)) TryDelete(tmp);
                     File.WriteAllBytes(tmp, json);
-                    FlushToDisk(tmp);
+                    if (durable) FlushToDisk(tmp);
 
                     if (File.Exists(full))
                     {
@@ -140,112 +149,136 @@ public static class AtomicJson
         catch { /* 清残留失败不影响本次写盘 */ }
     }
 
+    /// <summary>
+    /// 读一个文件的全部文本。返回值是**对结论的置信度**，不是文件内容本身：
+    /// true = 拿到了确定结论（out text 为 null 表示文件确实不存在，可安全地按"首次运行"处理）；
+    /// false = 暂时读不动（杀软扫描、同步盘临时占用、权限抖动），**绝不能**把数据缺失当成文件不存在。
+    /// 注意不能改用 File.Exists 判断：它在权限抖动/网盘占位符异常时也返回 false，等于把 C2 类覆盖事故换个门进来。
+    /// </summary>
+    static bool TryReadAllText(string full, out string? text)
+    {
+        try
+        {
+            text = File.ReadAllText(full, Encoding.UTF8);
+            return true;
+        }
+        catch (FileNotFoundException) { text = null; return true; }      // 真不存在
+        catch (DirectoryNotFoundException) { text = null; return true; }  // 目录都没建，同样是"首次"语义
+        catch (IOException) { text = null; return false; }                // 占用/IO 抖动
+        catch (UnauthorizedAccessException) { text = null; return false; }
+    }
+
     /// <summary>读并反序列化；文件不存在或损坏时返回 default 并把坏文件改名备份。</summary>
-    public static T Read<T>(string path, Func<T> factory, bool quarantineBad = true)
+    public static T Read<T>(string path, Func<T> factory, bool quarantineBad = true) => Read(path, factory, out _, quarantineBad);
+
+    /// <summary>
+    /// 同上，但通过 <paramref name="failed"/> 区分"文件缺失/损坏"（failed=false，可放心回写默认值）
+    /// 与"暂时读不动"（failed=true，调用方必须阻止后续 Save 覆盖，直到重新读到）——
+    /// 否则杀软/同步盘一次瞬时占用就会让默认值静默覆盖用户的完好文件。
+    /// </summary>
+    public static T Read<T>(string path, Func<T> factory, out bool failed, bool quarantineBad = true)
     {
         var full = Path.GetFullPath(path);
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        if (!File.Exists(full))
+        failed = false;
+        for (var attempt = 1; ; attempt++)
         {
-            Logger.Current?.Info($"[文件读] 缺失 {full}，使用默认 {typeof(T).Name}");
-            return factory();
-        }
-        try
-        {
-            var text = File.ReadAllText(full, Encoding.UTF8);
+            if (!TryReadAllText(full, out var text))
+            {
+                if (attempt <= 3) { Thread.Sleep(60); continue; }
+                // ★ 读不动 ≠ 文件坏了。旧写法只重试 3 次就悄悄返回默认值，
+                //   调用方把默认值当真随后一次 Save 就覆盖了完好文件（课表/设置凭空变默认）。
+                Logger.Current?.Error($"[文件读] {full} 暂时读不出来（IO 持续失败），" +
+                                      "本次用默认值但不隔离原文件，且调用方应阻止回写直到文件重新可读");
+                failed = true;
+                return factory();
+            }
+            if (text is null)
+            {
+                Logger.Current?.Info($"[文件读] 缺失 {full}，使用默认 {typeof(T).Name}");
+                return factory();
+            }
             if (string.IsNullOrWhiteSpace(text))
             {
                 Logger.Current?.Trace($"[文件读] {full} 为空白，使用默认 {typeof(T).Name}");
                 return factory();
             }
-            var node = JsonNode.Parse(text);
-            if (node is null)
+            try
             {
-                Logger.Current?.Trace($"[文件读] {full} 解析为 null，使用默认 {typeof(T).Name}");
+                var node = JsonNode.Parse(text);
+                if (node is null)
+                {
+                    Logger.Current?.Trace($"[文件读] {full} 解析为 null，使用默认 {typeof(T).Name}");
+                    return factory();
+                }
+                var result = node.Deserialize<T>(Options) ?? factory();
+                Logger.Current?.Trace($"[文件读] 完成 {full}（{text.Length} 字符 → {typeof(T).Name}，{sw.ElapsedMilliseconds}ms）");
+                return result;
+            }
+            catch (JsonException ex)
+            {
+                // 真的是坏内容：隔离 + 回默认值（这是 quarantine 这个机制存在的唯一理由）
+                Logger.Current?.Warn($"[文件读] {full} 内容损坏（{ex.Message}），回退默认值" +
+                                     (quarantineBad ? "，原文件隔离为 .bad" : ""));
+                if (quarantineBad)
+                {
+                    try { File.Move(full, full + ".bad", overwrite: true); } catch { }
+                }
                 return factory();
             }
-            var result = node.Deserialize<T>(Options) ?? factory();
-            Logger.Current?.Trace($"[文件读] 完成 {full}（{text.Length} 字符 → {typeof(T).Name}，{sw.ElapsedMilliseconds}ms）");
-            return result;
-        }
-        catch (JsonException ex)
-        {
-            // 真的是坏内容：隔离 + 回默认值（这是 quarantine 这个机制存在的唯一理由）
-            Logger.Current?.Warn($"[文件读] {full} 内容损坏（{ex.Message}），回退默认值" +
-                                 (quarantineBad ? "，原文件隔离为 .bad" : ""));
-            if (quarantineBad)
-            {
-                try { File.Move(full, full + ".bad", overwrite: true); } catch { }
-            }
-            return factory();
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // ★ 读不动 ≠ 文件坏了。杀软扫描、同步盘临时占用都会抛 IOException，
-            //   原来的写法会把好好的 schedule.json 改名 .bad，接着任意一次 Save 就用默认数据占了原名字 ——
-            //   用户看到的就是"课表凭空变回默认"。这里只重试、不隔离。
-            for (var attempt = 0; attempt < 3; attempt++)
-            {
-                try
-                {
-                    Thread.Sleep(60);
-                    var retryText = File.ReadAllText(full, Encoding.UTF8);
-                    if (string.IsNullOrWhiteSpace(retryText)) continue;
-                    var retryNode = JsonNode.Parse(retryText);
-                    if (retryNode is not null)
-                    {
-                        var retryValue = retryNode.Deserialize<T>(Options);
-                        if (retryValue is not null) return retryValue;
-                    }
-                }
-                catch { /* 继续重试 */ }
-            }
-
-            Logger.Current?.Error($"[文件读] {full} 暂时读不出来（{ex.GetType().Name}: {ex.Message}），" +
-                                  "本次用默认值但不隔离原文件");
-            return factory();
         }
     }
 
     /// <summary>读 settings.json 这类需要逐键校验的扁平对象；返回原始键值（JsonElement 已降级）。</summary>
-    public static Dictionary<string, object?> ReadFlat(string path)
+    public static Dictionary<string, object?> ReadFlat(string path) => ReadFlat(path, out _);
+
+    /// <summary>同上；<paramref name="failed"/>=true 表示"暂时读不动"，空键值集**不代表**用户没有设置。</summary>
+    public static Dictionary<string, object?> ReadFlat(string path, out bool failed)
     {
         var result = new Dictionary<string, object?>(StringComparer.Ordinal);
         var full = Path.GetFullPath(path);
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        if (!File.Exists(full))
+        failed = false;
+        for (var attempt = 1; ; attempt++)
         {
-            Logger.Current?.Info($"[文件读] 缺失 {full}，返回空键值集");
-            return result;
-        }
-        try
-        {
-            var text = File.ReadAllText(full, Encoding.UTF8);
+            if (!TryReadAllText(full, out var text))
+            {
+                if (attempt <= 3) { Thread.Sleep(60); continue; }
+                // 设置文件是启动链路上第一份数据：这里让异常冒出去 = 整个程序起不来。
+                // 读不动时返回空集并置 failed，由调用方（SettingsManager）阻止回写，绝不能覆盖。
+                Logger.Current?.Error($"[文件读] {full} 暂时读不出来（IO 持续失败），本次按空设置处理且禁止回写");
+                failed = true;
+                break;
+            }
+            if (text is null)
+            {
+                Logger.Current?.Info($"[文件读] 缺失 {full}，返回空键值集");
+                break;
+            }
             if (string.IsNullOrWhiteSpace(text))
             {
                 Logger.Current?.Trace($"[文件读] {full} 为空白，返回空键值集");
-                return result;
+                break;
             }
-            var node = JsonNode.Parse(text) as JsonObject;
-            if (node is null)
+            try
             {
-                Logger.Current?.Trace($"[文件读] {full} 不是 JSON 对象，返回空键值集");
-                return result;
+                var node = JsonNode.Parse(text) as JsonObject;
+                if (node is null)
+                {
+                    Logger.Current?.Trace($"[文件读] {full} 不是 JSON 对象，返回空键值集");
+                    break;
+                }
+                foreach (var kv in node)
+                    result[kv.Key] = Unwrap(kv.Value);
+                Logger.Current?.Trace($"[文件读] 完成 {full}（{text.Length} 字符 → {result.Count} 个键，{sw.ElapsedMilliseconds}ms）");
+                break;
             }
-            foreach (var kv in node)
-                result[kv.Key] = Unwrap(kv.Value);
-            Logger.Current?.Trace($"[文件读] 完成 {full}（{text.Length} 字符 → {result.Count} 个键，{sw.ElapsedMilliseconds}ms）");
-        }
-        catch (JsonException ex)
-        {
-            Logger.Current?.Warn($"[文件读] {full} JSON 解析失败（{ex.Message}），原文件隔离为 .bad");
-            try { File.Move(full, full + ".bad", overwrite: true); } catch { }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // 设置文件是启动链路上第一份数据：这里让异常冒出去 = 整个程序起不来。
-            // 读不动就按"没有设置"处理，下次保存会重新写一份完好的。
-            Logger.Current?.Error($"[文件读] {full} 读不出来（{ex.GetType().Name}: {ex.Message}），本次按空设置处理");
+            catch (JsonException ex)
+            {
+                Logger.Current?.Warn($"[文件读] {full} JSON 解析失败（{ex.Message}），原文件隔离为 .bad");
+                try { File.Move(full, full + ".bad", overwrite: true); } catch { }
+                break;
+            }
         }
         return result;
     }

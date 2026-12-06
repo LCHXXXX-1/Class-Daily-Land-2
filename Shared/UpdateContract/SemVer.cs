@@ -21,28 +21,40 @@ public readonly struct SemVer : IComparable<SemVer>, IEquatable<SemVer>
     public int Minor { get; }
     public int Patch { get; }
 
+    /// <summary>
+    /// 第四段修订号（内部 FileVersion 形态 <c>1.8.8.1</c>）；标准三段写法为 0。
+    /// 比较时参与核心数值比较（1.8.8.1 &gt; 1.8.8），位于预发布判定之前。
+    /// </summary>
+    public int Revision { get; }
+
     /// <summary>预发布标识（<c>1.0.0-beta.2</c> → <c>["beta","2"]</c>）；空表示正式版。</summary>
-    public IReadOnlyList<string> PreRelease { get; }
+    /// <remarks>struct 默认值没有经过构造器，必须在这里兜底为空数组，否则比较路径直接 NRE。</remarks>
+    readonly string[]? _pre;
+    public IReadOnlyList<string> PreRelease => _pre ?? Array.Empty<string>();
 
     /// <summary>解析是否成功。默认构造（<c>default(SemVer)</c>）是无效值。</summary>
     public bool IsValid { get; }
 
     public bool IsPreRelease => PreRelease.Count > 0;
 
-    SemVer(int major, int minor, int patch, string[] pre)
+    SemVer(int major, int minor, int patch, int revision, string[] pre)
     {
         Major = major;
         Minor = minor;
         Patch = patch;
-        PreRelease = pre;
+        Revision = revision;
+        _pre = pre;
         IsValid = true;
     }
 
-    public static SemVer Zero => new(0, 0, 0, Array.Empty<string>());
+    public static SemVer Zero => new(0, 0, 0, 0, Array.Empty<string>());
 
     /// <summary>
-    /// 解析。<c>1</c> / <c>1.2</c> / <c>1.2.3</c> / <c>1.2.3-beta.1</c> / <c>1.2.3+build</c> 都认；
+    /// 解析。<c>1</c> / <c>1.2</c> / <c>1.2.3</c> / <c>1.2.3.4</c> / <c>1.2.3-beta.1</c> / <c>1.2.3+build</c> 都认；
     /// 缺的段补 0。失败返回 false（不抛）。
+    /// ★ 第 4 段是内部 FileVersion 的修订号（本机版本 "1.8.8.1"）：
+    ///   旧实现只认 1~3 段，AppVersion.Value 恒解析失败退成 0.0.0，
+    ///   导致任何远端版本都"比本机新"，反复提示已装过的版本甚至降级安装。
     /// </summary>
     public static bool TryParse(string? text, out SemVer version)
     {
@@ -68,18 +80,18 @@ public readonly struct SemVer : IComparable<SemVer>, IEquatable<SemVer>
             if (pre.Any(part => part.Length == 0)) return false;
         }
 
-        // 3) 主段：1~3 个非负整数
+        // 3) 主段：1~4 个非负整数（第 4 段为修订号）
         var parts = s.Split('.', StringSplitOptions.None);
-        if (parts.Length is < 1 or > 3) return false;
+        if (parts.Length is < 1 or > 4) return false;
 
-        var nums = new int[3];
+        var nums = new int[4];
         for (var i = 0; i < parts.Length; i++)
         {
             if (!int.TryParse(parts[i], NumberStyles.None, CultureInfo.InvariantCulture, out nums[i]))
                 return false;
         }
 
-        version = new SemVer(nums[0], nums[1], nums[2], pre);
+        version = new SemVer(nums[0], nums[1], nums[2], nums[3], pre);
         return true;
     }
 
@@ -93,6 +105,8 @@ public readonly struct SemVer : IComparable<SemVer>, IEquatable<SemVer>
         c = Minor.CompareTo(other.Minor);
         if (c != 0) return c;
         c = Patch.CompareTo(other.Patch);
+        if (c != 0) return c;
+        c = Revision.CompareTo(other.Revision);
         if (c != 0) return c;
 
         // 无预发布标识 = 正式版，比任何预发布都大
@@ -129,7 +143,7 @@ public readonly struct SemVer : IComparable<SemVer>, IEquatable<SemVer>
 
     public bool Equals(SemVer other) => CompareTo(other) == 0;
     public override bool Equals(object? obj) => obj is SemVer v && Equals(v);
-    public override int GetHashCode() => HashCode.Combine(Major, Minor, Patch, PreRelease.Count);
+    public override int GetHashCode() => HashCode.Combine(Major, Minor, Patch, Revision, PreRelease.Count);
 
     public static bool operator >(SemVer a, SemVer b) => a.CompareTo(b) > 0;
     public static bool operator <(SemVer a, SemVer b) => a.CompareTo(b) < 0;
@@ -140,7 +154,7 @@ public readonly struct SemVer : IComparable<SemVer>, IEquatable<SemVer>
 
     public override string ToString()
     {
-        var core = $"{Major}.{Minor}.{Patch}";
+        var core = Revision > 0 ? $"{Major}.{Minor}.{Patch}.{Revision}" : $"{Major}.{Minor}.{Patch}";
         return IsPreRelease ? core + "-" + string.Join('.', PreRelease) : core;
     }
 }

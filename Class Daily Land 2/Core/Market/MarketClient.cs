@@ -218,7 +218,13 @@ public static class MarketClient
         }
         catch (DecoderFallbackException)
         {
-            try { return Encoding.GetEncoding("GB18030").GetString(bytes); }
+            // ★ GB18030 是非标准编码，.NET 5+ 必须先注册 CodePages 提供方才取得到
+            //   （与 DisasterSources / WeatherClient 同款；漏了这步兜底形同虚设）。
+            try
+            {
+                Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+                return Encoding.GetEncoding("GB18030").GetString(bytes);
+            }
             catch { return Encoding.UTF8.GetString(bytes); }
         }
     }

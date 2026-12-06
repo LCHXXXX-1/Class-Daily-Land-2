@@ -111,9 +111,13 @@ public partial class SettingsWindow : Window
             {
                 new NavEntry(AppSettings.PageAppearance, "个性化", "\uE790", () => new AppearancePage()),
             }),
-            new("grp-features", "功能", "\uE7F4", false, new[]
+            // 灵动岛独立成大项（v4）：长条岛 + 小部件 + 防挡，内容多，不再挤在「功能」里
+            new("grp-island", "灵动岛", "\uE7F4", false, new[]
             {
                 new NavEntry(AppSettings.PageIsland, "灵动岛", "\uE7F4", () => new IslandPage()),
+            }),
+            new("grp-features", "功能", "\uE713", false, new[]
+            {
                 new NavEntry(AppSettings.PageMedia, "媒体", "\uE8D6", () => new MediaPage()),
                 new NavEntry(AppSettings.PageWeather, "天气", "\uE706", () => new WeatherPage()),
                 new NavEntry(AppSettings.PageDisaster, "灾害预警", "\uE730", () => new DisasterPage()),
@@ -152,12 +156,12 @@ public partial class SettingsWindow : Window
 
         InitializeComponent();
 
-        // 液态玻璃采样"身下的窗口内容"：整棵内容树（含 BackdropLayer 上的壁纸/底色、
-        // 面板、卡片、文字），采样时会临时隐藏玻璃层自身避免自反馈。
-        LiquidGlass.Rendering.Wpf.GlassBackdrop.SetSource(RootGrid, RootGrid);
+        // ★ 这里原来调了 GlassBackdrop.SetSource(RootGrid, RootGrid)：那是给 WPF 版
+        //   GlassLayer 用的整窗快照服务。本窗口的玻璃是 dx:D3DGlassLayer（自己抓
+        //   BackdropLayer），没人读这份快照 —— 而它的 Invalidate() 会在 UI 线程上把
+        //   整个窗口（1232×762 含所有页面内容）渲染两遍（frost + fill，各带一次高斯模糊）。
+        //   切页/换主题时那一下顿挫就是它。这条链已整条摘掉。
 
-        // 两块选中玻璃（侧栏 NavLens / 子页 SubLens）滑动时，折射层必须跟着重采样，
-        // 否则玻璃里映的是上一格位置的背景。TranslateTransform.Changed 每个动画帧都会触发。
         // DX11 玻璃材质（代码设置，避免 DynamicResource 对非 Freezable 对象不生效）
         ApplyLensMaterial();
         // 玻璃开关（液态玻璃 / 背景板玻璃 / DX12）：先按设置应用一次
@@ -169,17 +173,15 @@ public partial class SettingsWindow : Window
         // ★ 不再给 BaseBrush 垫底色：云母下 BackdropLayer 是透明的，垫一块纯灰
         //   就是那块"玻璃下面的灰色小背景"。alpha 一路透传，玻璃只加薄白。
 
-        LensShift.Changed += (_, _) => NavLensGlass.Refresh();
-        SubLensShift.Changed += (_, _) => SubLensGlass.Refresh();
+        // 两块选中玻璃（侧栏 NavLens / 子页 SubLens）滑动时，折射层必须跟着重抓背景，
+        // 否则玻璃里映的是上一格位置的背景。TranslateTransform.Changed 每个动画帧都会触发，
+        // 所以走节流版 RefreshLens（50ms 一次），落定那一帧由 StopSpring 补齐。
+        LensShift.Changed += (_, _) => RefreshLens();
+        SubLensShift.Changed += (_, _) => RefreshLens();
 
-        // 首帧内容画完后重抓一次背景：启动早期抓到的快照里页面还是空的，
+        // 首帧内容画完后让两块 D3D 玻璃重新抓一次背景：启动早期抓到的还是空页面，
         // 玻璃会映出一片底色（看起来像实心块）。
-        ContentRendered += (_, _) =>
-        {
-            LiquidGlass.Rendering.Wpf.GlassBackdrop.For(this)?.Invalidate();
-            NavLensGlass.Refresh();
-            SubLensGlass.Refresh();
-        };
+        ContentRendered += (_, _) => RefreshLens(force: true);
         BuildNav();
 
         // 「查找设置」：输入即过滤导航，Enter 跳到第一个匹配项
@@ -203,7 +205,12 @@ public partial class SettingsWindow : Window
         TouchMode.EnableTouchScroll(SubScroll);
         TouchMode.EnableTouchScroll(NavScroll);
 
-        SourceInitialized += (_, _) => ApplyWindowChrome();
+        SourceInitialized += (_, _) =>
+        {
+            ApplyWindowChrome();
+            // 无边框窗口最大化默认铺满整块屏幕（连任务栏一起盖住），改成只铺工作区
+            Interop.ClampMaximizedToWorkArea(this);
+        };
 
         // 和主窗一样：SourceInitialized 时 DWM 还没稳定，云母/圆角偶尔不会立刻生效
         // （表现就是"要点一下 / 重开才出来"）。首帧渲染后再补挂一次（幂等）。
@@ -246,6 +253,10 @@ public partial class SettingsWindow : Window
         Closed += (_, _) =>
         {
             _transitionScrollBarTimer?.Stop();
+            _subNavGlideTimer?.Stop();
+            // 弹簧动画如果正跑到一半被关窗，帧回调还挂在静态事件上：这里必须收，
+            // 否则一次"看着胶囊滑动时顺手关窗"就留下一个已关闭窗口在每帧被回调。
+            StopSpring();
             ThemeService.Changed -= OnThemeChanged;
             Vm.PropertyChanged -= OnVmChanged;
             Vm.Detach();
@@ -306,8 +317,7 @@ public partial class SettingsWindow : Window
 
         if (glass)
         {
-            NavLensGlass.Refresh();
-            SubLensGlass.Refresh();
+            RefreshLens(force: true);
         }
         else
         {
@@ -357,6 +367,37 @@ public partial class SettingsWindow : Window
         if (!_springActive) return;
         _springActive = false;
         CompositionTarget.Rendering -= OnSpringFrame;
+        // 弹簧停了：把节流期间被跳过的最后一帧补上 —— 静止时的位置必须精确，
+        // 否则玻璃会停在离胶囊 1~2px 的旧位置上。
+        if (_lensPending) RefreshLens(force: true);
+    }
+
+    // ————————————————————— 玻璃重采样（节流） —————————————————————
+
+    long _lensTick;
+    bool _lensPending;
+
+    /// <summary>
+    /// 让两块 D3D 玻璃按当前几何重抓背景（<paramref name="force"/> = 立刻做）。
+    /// </summary>
+    /// <remarks>
+    /// 每次 Refresh 是完整一轮：把背景画进 RenderTargetBitmap → GPU 算折射 →
+    /// **把像素回读到 CPU** → 再造一张 BitmapSource。滑动时两条弹簧（侧栏 + 子页）
+    /// 每帧各触发一次，回读又是同步等待，帧就卡在这上面。
+    /// 这里压到 ~20fps（50ms 一次），被跳过的最后一帧在 <see cref="StopSpring"/> 里补。
+    /// 折射内容在快速移动中本来就看不清，滞后 50ms 无感 —— 与 LiquidGlass 自己的
+    /// <c>RefreshThrottled</c> 是同一套取舍。
+    /// </remarks>
+    void RefreshLens(bool force = false)
+    {
+        var now = Environment.TickCount64;
+        // 只在弹簧动画进行中节流；没有动画时（SyncMarker 直接落位）必须立刻刷新，
+        // 否则被记住的这一次没人来补，玻璃会停在旧位置。
+        if (!force && _springActive && now - _lensTick < 50) { _lensPending = true; return; }
+        _lensTick = now;
+        _lensPending = false;
+        NavLensGlass.Refresh();
+        SubLensGlass.Refresh();
     }
 
     /// <summary>
@@ -405,12 +446,21 @@ public partial class SettingsWindow : Window
     }
 
     /// <summary>柔光淡入/淡出（0/1）。</summary>
+    /// <remarks>
+    /// 目标值没变就直接返回：鼠标在侧栏里每挪 2% 就会调一次 FadeSheen(1)，
+    /// 原来每次都会把那条 180ms 的淡入动画重启动一遍 —— 一整块渐变的动画一直在抖，
+    /// 白白占着渲染线程。
+    /// </remarks>
     void FadeSheen(double to)
     {
-        if (Math.Abs(NavSheen.Opacity - to) < 0.01 && !NavSheen.HasAnimatedProperties) return;
+        var on = to > 0.5;
+        if (on == _sheenOn) return;
+        _sheenOn = on;
         NavSheen.BeginAnimation(OpacityProperty,
             new DoubleAnimation(to, new Duration(TimeSpan.FromMilliseconds(180))));
     }
+
+    bool _sheenOn;
 
     /// <summary>在可视树里找第一个指定类型的后代（子页宿主里的 ScrollViewer 用）。</summary>
     static T? FindDescendant<T>(DependencyObject? root) where T : DependencyObject
@@ -545,8 +595,7 @@ public partial class SettingsWindow : Window
         //   而 D3D 玻璃只在 OnRender 时抓一次背景 —— 不重抓就会一直用启动时那张
         //   不透明的灰底快照，表现出来就是"胶囊底下一块灰色小背景"。
         ApplyLensMaterial();   // 深浅主题切换时薄白浓度也要跟着换
-        NavLensGlass.Refresh();
-        SubLensGlass.Refresh();
+        RefreshLens(force: true);
 
         if (kind == WindowBackdrop.None)
         {
@@ -606,20 +655,37 @@ public partial class SettingsWindow : Window
         }
     }
 
+    /// <summary>
+    /// 背景图缓存：键 = 路径 + 文件写入时间 + 解码宽度。
+    /// <para>为什么必须有它：<c>ApplyWindowChrome</c> 在"材质 / 主题 / 背景色 / 背景图"任一设置变化时
+    /// 都会重跑（含拖颜色滑块的每一拍）。每跑一次就重新解码一张壁纸，而一张 4K 图按 Pbgra32
+    /// 解出来是 33MB —— 不缓存的话内存会一阵一阵地飙，GC 也跟着抖。</para>
+    /// </summary>
+    static (string Key, Brush Brush)? _imageBrushCache;
+
     /// <summary>图片背景：铺满窗口（保持比例裁切）。</summary>
     static Brush BuildImageBrush(string path)
     {
         try
         {
+            // 按屏幕宽解码：窗口最宽也就一屏，再高的分辨率只是白占内存
+            var targetW = (int)Math.Clamp(SystemParameters.PrimaryScreenWidth, 960, 2560);
+            var stamp = File.GetLastWriteTimeUtc(path).Ticks;
+            var key = $"{path}|{stamp}|{targetW}";
+            if (_imageBrushCache is { } cached && string.Equals(cached.Key, key, StringComparison.Ordinal))
+                return cached.Brush;
+
             var bitmap = new BitmapImage();
             bitmap.BeginInit();
             bitmap.CacheOption = BitmapCacheOption.OnLoad;    // 读进内存，不锁文件
+            bitmap.DecodePixelWidth = targetW;               // ★ 不解这一行 = 每次 33MB
             bitmap.UriSource = new Uri(path, UriKind.Absolute);
             bitmap.EndInit();
             bitmap.Freeze();
 
             var brush = new ImageBrush(bitmap) { Stretch = Stretch.UniformToFill };
             brush.Freeze();
+            _imageBrushCache = (key, brush);
             return brush;
         }
         catch
@@ -1021,8 +1087,6 @@ public partial class SettingsWindow : Window
 
     void Select(string id, bool animate)
     {
-        // 页面切换 → 玻璃折射的背景要重抓
-        LiquidGlass.Rendering.Wpf.GlassBackdrop.For(this)?.Invalidate();
         if (!_pageToGroup.TryGetValue(id, out var group)) return;
 
         var entry = group.Pages.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.Ordinal));
@@ -1037,7 +1101,7 @@ public partial class SettingsWindow : Window
             if (_selectedNav is not null) _selectedNav.IsChecked = true;
             SyncSubNavSelection(_currentSubId);
             Toast(InfoBarSeverity.Information, "测试进行中",
-                "测试结束或点「中断测试」后才能切换页面。");
+                "测试结束后或点击「中断测试」后才能切换页面。");
             return;
         }
 
@@ -1509,8 +1573,6 @@ public partial class SettingsWindow : Window
     public void NavigateTo(string pageId)
     {
         if (string.IsNullOrWhiteSpace(pageId)) return;
-        // 页面切换 → 背景内容变了，玻璃里的折射要跟着更新
-        LiquidGlass.Rendering.Wpf.GlassBackdrop.For(this)?.Invalidate();
         if (!IsLoaded)
         {
             _pendingPage = pageId;

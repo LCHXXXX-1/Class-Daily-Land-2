@@ -62,6 +62,14 @@ public static class ThemeService
     }
 
     /// <summary>
+    /// 只记录配色 key，**不做任何刷新**。
+    /// 供「深浅色 + 配色同时改」时合并成一次 <see cref="Apply"/> 用：
+    /// Apply 内部会按 <c>_colorTheme</c> 重算强调色，所以先设它再 Apply 等价于两次调用，
+    /// 但整窗口只重绘一遍。
+    /// </summary>
+    public static void SetColorThemeWithoutRefresh(string key) => _colorTheme = ColorThemes.Get(key).Key;
+
+    /// <summary>
     /// 生成一份"强调色覆盖字典"并合并到 App 级资源**末尾**（后合并的优先）。
     /// 只覆盖与强调色相关的键，其他色板继续用 Tokens.Light/Dark —— 这样加主题色
     /// 不需要再复制两整套色板文件。

@@ -5,12 +5,16 @@
 		<OutputType>WinExe</OutputType>
 		<RootNamespace>ClassDailyLand2</RootNamespace>
 		<AssemblyName>Class Daily Land 2</AssemblyName>
-		<Version>1.0</Version>
-		<AssemblyVersion>1.0.0.0</AssemblyVersion>
-		<FileVersion>1.0</FileVersion>
-		<Company>Class Daily Land 2</Company>
-		<Copyright>© 2026 Class Daily Land 2</Copyright>
-		<IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+		<!--
+		  版本号不在这里写：真源是 Updates\VersionInfo.cs 的 Version 常量，
+		  由仓库根的 Directory.Build.props 用正则读出来统一灌进
+		  Version / AssemblyVersion / FileVersion / InformationalVersion。
+		  以前这里写死 1.0，运行时却是 1.8.x —— 文件属性与真实版本对不上。
+		-->
+		<!-- AssemblyTitle 会写进 exe 的「文件说明」，别只写产品名：一句用途说明对启发式更友好 -->
+		<AssemblyTitle>Class Daily Land 2 - 班级课表与灵动岛</AssemblyTitle>
+		<Product>Class Daily Land 2</Product>
+		<Description>班级课表、作业与灵动岛的桌面小工具</Description>
 		<Nullable>enable</Nullable>
 		<ImplicitUsings>enable</ImplicitUsings>
 		<UseWPF>true</UseWPF>
@@ -137,8 +141,13 @@
 	  卸载器以**框架依赖单文件**发布到输出根目录（一个 exe，不陪跑 dll 群）。
 	  嵌套 MSBuild 只跑 Publish 不跑 Restore：还原+构建已由 ProjectReference 在构建图里做完，
 	  Publish 只是把现成产物压成单文件，不会踩"Build 期间跑 Restore"那个引擎坑。
+
+	  ★ Condition：ClassDailyLand2.Uninstaller 目前不在 git 白名单里（.gitignore 的 /* 规则），
+	  干净克隆上没有这个工程。没有存在性守卫时整个构建直接崩；加守卫后降级为
+	  "输出目录少一个 Uninstaller.exe"（并给出明确提示），主程序照常可构建可调试。
 	-->
-	<Target Name="PublishUninstaller" AfterTargets="Build">
+	<Target Name="PublishUninstaller" AfterTargets="Build"
+	        Condition="Exists('$(MSBuildThisFileDirectory)..\ClassDailyLand2.Uninstaller\ClassDailyLand2.Uninstaller.csproj')">
 		<PropertyGroup>
 			<_UninstallerProj>$(MSBuildThisFileDirectory)..\ClassDailyLand2.Uninstaller\ClassDailyLand2.Uninstaller.csproj</_UninstallerProj>
 			<_UninstallerPublishDir>$(MSBuildThisFileDirectory)obj\UninstallerPublish\</_UninstallerPublishDir>
@@ -149,6 +158,12 @@
 		<Error Condition="!Exists('$(_UninstallerPublishDir)ClassDailyLand2.Uninstaller.exe')" Text="卸载器单文件发布没有产出 exe：$(_UninstallerPublishDir)" />
 
 		<Copy SourceFiles="$(_UninstallerPublishDir)ClassDailyLand2.Uninstaller.exe" DestinationFolder="$(OutputPath)" SkipUnchangedFiles="true" />
+	</Target>
+
+	<!-- 工程缺失时把"为什么输出目录没有卸载器"说清楚，免得排查半天 -->
+	<Target Name="WarnUninstallerProjectMissing" AfterTargets="Build"
+	        Condition="!Exists('$(MSBuildThisFileDirectory)..\ClassDailyLand2.Uninstaller\ClassDailyLand2.Uninstaller.csproj')">
+		<Message Importance="high" Text="[构建] 未找到 ClassDailyLand2.Uninstaller 工程（目录不在磁盘上），跳过卸载器发布：输出目录将没有 Uninstaller.exe。" />
 	</Target>
 
 	<!--
@@ -180,8 +195,11 @@
 	       不把更新器程序集加载进主程序进程。以前靠人手在仓库外构建再同步 updater-dist，
 	       现在回归工程依赖：主程序一构建，更新器必然同 Configuration 跟着构建。 -->
 	  <ProjectReference Include="..\ClassDailyLand2.Updater\ClassDailyLand2.Updater.csproj" ReferenceOutputAssembly="false" />
-	  <!-- 卸载器：同上，只参与构建，产物由 PublishUninstaller 以单文件发布到输出根目录 -->
-	  <ProjectReference Include="..\ClassDailyLand2.Uninstaller\ClassDailyLand2.Uninstaller.csproj" ReferenceOutputAssembly="false" />
+	  <!-- 卸载器：同上，只参与构建，产物由 PublishUninstaller 以单文件发布到输出根目录。
+	       工程缺失（.gitignore 未收录时的干净克隆）则整条引用不存在，构建降级不报错。 -->
+	  <ProjectReference Include="..\ClassDailyLand2.Uninstaller\ClassDailyLand2.Uninstaller.csproj"
+	                    ReferenceOutputAssembly="false"
+	                    Condition="Exists('..\ClassDailyLand2.Uninstaller\ClassDailyLand2.Uninstaller.csproj')" />
 	</ItemGroup>
 
   <!-- LiquidGlass：液态玻璃渲染与控件（折射着色器 + iOS 26 开关等） -->

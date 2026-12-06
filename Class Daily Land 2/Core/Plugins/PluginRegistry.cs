@@ -28,6 +28,7 @@ public sealed class PluginRegistry
         public const string IslandExtra = "island.extra";
         public const string IslandBadge = "island.badge";
         public const string SubIsland = "subIsland.content";
+        public const string IslandWidget = "island.widget";
         public const string Panel = "panel";
         public const string BoardSection = "board.section";
         public const string BoardBadge = "board.badge";
@@ -68,6 +69,7 @@ public sealed class PluginRegistry
     public string AddIslandExtra(string pluginId, IslandExtraSpec spec) => Add(Slots.IslandExtra, pluginId, spec, spec.Priority);
     public string AddIslandBadge(string pluginId, IslandBadgeSpec spec) => Add(Slots.IslandBadge, pluginId, spec, spec.Priority);
     public string AddSubIsland(string pluginId, SubIslandSpec spec) => Add(Slots.SubIsland, pluginId, spec, spec.Priority);
+    public string AddIslandWidget(string pluginId, IslandWidgetSpec spec) => Add(Slots.IslandWidget, pluginId, spec, 0);
     public string AddPanel(string pluginId, PanelSpec spec) => Add(Slots.Panel, pluginId, spec, spec.Priority);
     public string AddBoardSection(string pluginId, BoardSectionSpec spec) => Add(Slots.BoardSection, pluginId, spec, spec.Priority);
     public string AddBoardBadge(string pluginId, BoardBadgeSpec spec) => Add(Slots.BoardBadge, pluginId, spec, spec.Priority);
@@ -188,6 +190,42 @@ public sealed class PluginRegistry
         if (string.IsNullOrWhiteSpace(info.Title) && string.IsNullOrWhiteSpace(info.Value)) return null;
         return info with { Progress = Math.Clamp(info.Progress, 0, 1) };
     });
+
+    // ————————————————————— 岛小部件（契约 v4） —————————————————————
+
+    /// <summary>小部件目录项：注册 id + 归属插件 + 名称 + 期望宽度（0 = 自动）。</summary>
+    public sealed record IslandWidgetRegistration(string RegistrationId, string PluginId, string Name, int Width);
+
+    /// <summary>
+    /// 全部已注册的小部件（设置页「添加小部件」列表用）。
+    /// 与单值位不同：小部件不做优先级竞争 —— 注册了就进目录，显不显示由用户挑选。
+    /// </summary>
+    public IReadOnlyList<IslandWidgetRegistration> IslandWidgetCatalog()
+    {
+        var result = new List<IslandWidgetRegistration>();
+        foreach (var e in AllOf(Slots.IslandWidget))
+        {
+            if (e.Spec is not IslandWidgetSpec spec || string.IsNullOrWhiteSpace(spec.Name)) continue;
+            result.Add(new IslandWidgetRegistration(e.Id, e.PluginId, spec.Name.Trim(),
+                spec.Width <= 0 ? 0 : Math.Clamp(spec.Width, 40, 400)));
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// 求值某个已注册小部件的当前内容。回调抛异常 / 返回 null 时退回插件声明的名称，
+    /// 保证用户加上去的小部件不会突然空掉。注册 id 不存在返回 null（插件被卸载）。
+    /// </summary>
+    public IslandWidgetValue? IslandWidgetValue(string registrationId)
+    {
+        Entry? entry;
+        lock (_gate) entry = _entries.FirstOrDefault(e => e.Id == registrationId);
+        if (entry?.Spec is not IslandWidgetSpec spec) return null;
+        var value = Safe(spec.Content);
+        if (value is null || string.IsNullOrWhiteSpace(value.Text))
+            return new IslandWidgetValue(spec.Name.Trim());
+        return value with { Text = value.Text.Trim() };
+    }
 
     public IReadOnlyList<PanelRender> Panels()
     {

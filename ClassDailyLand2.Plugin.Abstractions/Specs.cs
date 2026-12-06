@@ -55,8 +55,22 @@ public sealed record IslandBadgeSpec(Func<IslandBadge?> Badge, int Priority = 0)
 /// <summary>副岛内容：<see cref="Progress"/> 取 0..1，收起态会画成圆环里的进度点。</summary>
 public sealed record SubIslandInfo(string Title, string Value, double Progress = 0);
 
-/// <summary>副岛内容位（副岛平时收起成 40×40 的圆，点击展开成长条）。</summary>
+/// <summary>副岛内容位。副岛已于契约 v4 取消：注册仍被接受（兼容老插件）但内容不再显示，请改用 <see cref="IslandWidgetSpec"/>。</summary>
 public sealed record SubIslandSpec(Func<SubIslandInfo?> Content, int Priority = 0);
+
+// ————————————————————— 岛小部件（契约 v4 新增） —————————————————————
+
+/// <summary>岛小部件的一次内容求值。<see cref="Text"/> 显示在小部件胶囊里，<see cref="Tone"/> 决定配色。</summary>
+public sealed record IslandWidgetValue(string Text, BadgeTone Tone = BadgeTone.Default);
+
+/// <summary>
+/// 灵动岛小部件位（契约 v4，纯新增）。注册后出现在「设置 → 灵动岛 → 添加小部件」列表里，
+/// 用户添加后显示在岛的自定义小部件区；岛的长度随小部件数量自动伸缩。
+/// </summary>
+/// <param name="Name">小部件名称（添加列表里显示；<paramref name="Content"/> 返回 null 时也用它兜底显示）。</param>
+/// <param name="Content">每秒求值一次当前内容（UI 线程，禁止 IO）；返回 null 表示显示 <paramref name="Name"/>。</param>
+/// <param name="Width">期望宽度（DIP）。0 = 按文本自动测量；非 0 时夹取到 40..400。</param>
+public sealed record IslandWidgetSpec(string Name, Func<IslandWidgetValue?> Content, int Width = 0);
 
 // ————————————————————— 下拉面板 —————————————————————
 

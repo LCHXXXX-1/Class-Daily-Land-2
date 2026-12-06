@@ -1,0 +1,36 @@
+<Project>
+
+	<!--
+	  全仓库统一的程序集元数据。
+
+	  ★ 版本号真源仍然是 Class Daily Land 2/Updates/VersionInfo.cs 里的 Version 常量
+	    （发版只改那一处）。这里用属性函数把它读出来，避免在 4 个 csproj 里各写一遍 ——
+	    以前主程序写的是 1.0、运行时却是 1.8.x，文件属性对不上，既不专业也容易被
+	    启发式当成“伪装成正规软件的可疑程序”。
+
+	  ★ 各工程可以用自己的 <Product> / <AssemblyTitle> / <Description> 覆盖默认值。
+	-->
+	<PropertyGroup>
+		<_CdlVersionFile>$(MSBuildThisFileDirectory)Class Daily Land 2\Updates\VersionInfo.cs</_CdlVersionFile>
+		<_CdlVersionText Condition="Exists('$(_CdlVersionFile)')">$([System.IO.File]::ReadAllText($(_CdlVersionFile)))</_CdlVersionText>
+		<_CdlVersionMatch>$([System.Text.RegularExpressions.Regex]::Match('$(_CdlVersionText)', 'Version\s*=\s*"([0-9]+(?:\.[0-9]+)+)"').Groups[1].Value)</_CdlVersionMatch>
+		<CdlVersion Condition="'$(_CdlVersionMatch)' != ''">$(_CdlVersionMatch)</CdlVersion>
+		<!-- 读不到时给个合法的兜底值，绝不让程序集版本变成空串 -->
+		<CdlVersion Condition="'$(CdlVersion)' == ''">1.0.0.0</CdlVersion>
+
+		<Version>$(CdlVersion)</Version>
+		<AssemblyVersion>$(CdlVersion)</AssemblyVersion>
+		<FileVersion>$(CdlVersion)</FileVersion>
+		<InformationalVersion>$(CdlVersion)</InformationalVersion>
+		<!-- 不要在版本号后面追加 "+<commit>"，发布产物的文件属性要干净 -->
+		<IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+
+		<Company>Class Daily Land 2</Company>
+		<Product>Class Daily Land 2</Product>
+		<Copyright>© 2026 Class Daily Land 2</Copyright>
+		<NeutralLanguage>zh-Hans</NeutralLanguage>
+		<RepositoryUrl>https://github.com/LCHXXXX-1/Class-Daily-Land-2</RepositoryUrl>
+		<RepositoryType>git</RepositoryType>
+	</PropertyGroup>
+
+</Project>

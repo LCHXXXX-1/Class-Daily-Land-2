@@ -11,11 +11,9 @@ public static class ScheduleText
             ? $"下节 {s.Course} · {s.UntilSec}秒后"
             : $"下节 {s.Course} · {s.UntilMin}分钟后";
 
-    /// <summary>本节：语文 还剩 12分钟；最后一分钟显示秒：本节：语文 还剩 42秒</summary>
+    /// <summary>本节：语文 还剩 12分钟；最后一分钟也按分钟算（还剩 1分钟），不细化到秒</summary>
     public static string Ongoing(ScheduleStatus s) =>
-        s.RemainSec > 0 && s.RemainSec < 60
-            ? $"本节：{s.Course} 还剩 {s.RemainSec}秒"
-            : $"本节：{s.Course} 还剩 {s.RemainMin}分钟";
+        $"本节：{s.Course} 还剩 {Math.Max(1, s.RemainMin)}分钟";
 
     public static string Holiday(ScheduleStatus s) =>
         string.IsNullOrWhiteSpace(s.Name) ? "假期中" : $"假期中 · {s.Name}";

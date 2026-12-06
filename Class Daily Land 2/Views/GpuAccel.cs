@@ -46,6 +46,47 @@ public static class GpuAccel
         };
 
         Logger.Current?.Info($"[GPU] 渲染层：{desc}（RenderMode=Default）");
+        StartFrameProbe();
+    }
+
+    // ————————————————————— 慢帧探针 —————————————————————
+
+    static bool _frameProbeOn;
+    static long _frameLastTick;
+    static long _frameLastGap;
+    static long _frameLastWarn;
+
+    /// <summary>
+    /// 记一条"连续出帧期间的长帧"（80~600ms）。卡顿只能靠这个定位，
+    /// 光看代码猜不出来。
+    /// </summary>
+    /// <remarks>
+    /// WPF 空闲时根本没有帧，间隔是秒级；只有动画 / 滚动 / 重排期间才有连续帧，
+    /// 那时候突然出现 80ms 以上的间隔就是真掉帧。用 80~600ms 这个区间同时滤掉
+    /// "空闲后第一帧"（间隔通常 &gt;1s）和正常的 16ms 帧。每 2 秒最多一条，不刷屏。
+    /// </remarks>
+    public static void StartFrameProbe()
+    {
+        if (_frameProbeOn) return;
+        _frameProbeOn = true;
+
+        CompositionTarget.Rendering += (_, _) =>
+        {
+            var now = Environment.TickCount64;
+            var gap = _frameLastTick == 0 ? 0 : now - _frameLastTick;
+            var prev = _frameLastGap;
+            _frameLastTick = now;
+            _frameLastGap = gap;
+
+            if (gap is <= 80 or >= 600) return;
+            if (now - _frameLastWarn < 2000) return;
+            _frameLastWarn = now;
+
+            // ★ 用 INFO 而不是 WARN：WARN/ERROR 会把整个队列同步冲一次盘，而这一行是在
+            //   CompositionTarget.Rendering 里打的 —— 等于在测量卡顿的那一帧上再压一次磁盘 IO
+            //   （数据目录落在 OneDrive 上时尤其明显），探针自己成了卡顿源。
+            Logger.Current?.Info($"[帧] 掉帧 {gap}ms（连续出帧中，上一帧 {prev}ms）");
+        };
     }
 
     /// <summary>当前渲染层描述（诊断 / 关于页显示用）。</summary>
@@ -83,23 +124,14 @@ public static class GpuAccel
                 timer.Stop();
                 // 停下来就把缓存撤掉：位图缓存是按当前缩放栅格化的，长期留着文字会发虚
                 element.CacheMode = null;
+                // 同时把条目从静态字典里摘掉：UIElement 做 key 是强引用，
+                // 不摘的话窗口一旦销毁，整个视觉树会被这张静态表永远拖住。
+                IdleTimers.Remove(element);
             };
             IdleTimers[element] = timer;
         }
 
         timer.Stop();
         timer.Start();
-    }
-
-    /// <summary>立刻结束运动：撤掉缓存（比如列表内容要重排前）。</summary>
-    public static void EndMotion(UIElement? element)
-    {
-        if (element is null) return;
-        if (IdleTimers.TryGetValue(element, out var timer))
-        {
-            timer.Stop();
-            IdleTimers.Remove(element);
-        }
-        element.CacheMode = null;
     }
 }

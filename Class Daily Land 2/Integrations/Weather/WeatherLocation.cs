@@ -53,7 +53,7 @@ public static class WeatherLocator
         {
             var dto = new CacheDto(loc.Lat, loc.Lon, loc.Province, loc.City, loc.District,
                 loc.Source, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-            Core.Storage.AtomicJson.Write(path, dto);
+            Core.Storage.AtomicJson.Write(path, dto, durable: false);
         }
         catch { /* 写不进去下次再查一遍而已 */ }
     }
@@ -180,9 +180,10 @@ public static class WeatherLocator
         }),
         // 名称源：国内可达性通常更好，给的是中文省市；ipip 有时还能给到区县
         ("ipip", "https://myip.ipip.net/json", null),
-        ("pconline", "http://whois.pconline.com.cn/ipJson.jsp?json=true", new Dictionary<string, string>
+        // pconline 实测支持 https（2026-11），不再走明文
+        ("pconline", "https://whois.pconline.com.cn/ipJson.jsp?json=true", new Dictionary<string, string>
         {
-            ["Referer"] = "http://whois.pconline.com.cn/",
+            ["Referer"] = "https://whois.pconline.com.cn/",
         }),
     };
 

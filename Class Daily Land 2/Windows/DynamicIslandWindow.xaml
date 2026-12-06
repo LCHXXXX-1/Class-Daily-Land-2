@@ -10,7 +10,9 @@
         Topmost="True"
         ResizeMode="NoResize"
         ShowInTaskbar="False"
-        Focusable="False">
+        Focusable="False"
+        UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Display">
 
     <!--
       主岛（原生化）：视觉树全是原生元素 ——
@@ -83,9 +85,17 @@
                 </StackPanel.RenderTransform>
                 <TextBlock x:Name="TextCur" FontSize="14" VerticalAlignment="Center" />
                 <TextBlock x:Name="TextCur2" FontSize="14" VerticalAlignment="Center"
-                           Margin="40,0,0,0" />
+                           Margin="40,0,0,0" Visibility="Collapsed" />
             </StackPanel>
         </Grid>
+
+        <!--
+          小部件区（v4）：用户添加的小部件横向排开，贴在媒体/徽标左侧。
+          每个小部件是一个圆角胶囊（代码里按内容生成），岛宽度随数量自动伸缩。
+        -->
+        <StackPanel x:Name="WidgetHost" Orientation="Horizontal"
+                    HorizontalAlignment="Right" VerticalAlignment="Center"
+                    Visibility="Collapsed" />
 
         <!--
           媒体片段（内置音频集成）：封面 + 歌名/歌手 + 播放暂停。

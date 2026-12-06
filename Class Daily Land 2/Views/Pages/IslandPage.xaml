@@ -4,49 +4,128 @@
              xmlns:fl="clr-namespace:ClassDailyLand2.App.Controls">
     <StackPanel>
         <TextBlock Style="{StaticResource PageTitle}" Text="灵动岛" />
-        <TextBlock Style="{StaticResource PageLead}" Text="屏幕顶部的提醒条与副岛" />
+        <TextBlock Style="{StaticResource PageLead}"
+                   Text="屏幕顶部的长条岛：小部件可自由添加，岛的长度随内容自动伸缩" />
+
+        <!-- 超长提醒：小部件加得太多、岛接近屏幕宽度时出现 -->
+        <fl:InfoBar x:Name="LengthWarning" Severity="Warning" IsClosable="False"
+                    Visibility="Collapsed" Margin="0,0,0,16"
+                    Title="灵动岛有点长了"
+                    Message="小部件数量较多，岛已接近屏幕宽度上限，建议移除部分小部件。" />
 
         <!-- 主岛 -->
         <fl:SettingGroup Title="主岛" Icon="{StaticResource Icon.Island}" TileColor="#FF0F6CBD">
-                    <fl:SettingRow Title="显示灵动岛">
-                        <fl:FluentToggle IsChecked="{Binding ShowIsland, Mode=TwoWay}" Label="显示灵动岛" />
-                    </fl:SettingRow>
-                    <fl:SettingRow Title="距屏幕顶部距离">
-                        <fl:NumberBox Minimum="0" Maximum="200" Step="1" Suffix=" px"
-                                      Value="{Binding IslandTopMargin, Mode=TwoWay}" Label="距屏幕顶部距离" />
-                    </fl:SettingRow>
-                    <fl:SettingRow Title="提醒条宽度" Hint="上课 / 下课提示胶囊的宽度">
-                        <fl:NumberBox Minimum="160" Maximum="900" Step="10" Suffix=" px"
-                                      Value="{Binding IslandAlertWidth, Mode=TwoWay}" Label="提醒条宽度" />
-                    </fl:SettingRow>
-                    <fl:SettingRow Title="提醒条停留" Hint="提示保持多久后收起">
-                        <fl:NumberBox Minimum="200" Maximum="10000" Step="50" Suffix=" ms"
-                                      Value="{Binding IslandAlertHoldMs, Mode=TwoWay}" Label="提醒条停留" />
-                    </fl:SettingRow>
-                    <fl:SettingRow Title="仅全屏时隐藏" Hint="全屏看视频 / 演示时自动让位">
-                        <fl:FluentToggle IsChecked="{Binding IslandHideOnFullscreen, Mode=TwoWay}"
-                                         Label="仅全屏时隐藏" />
-                    </fl:SettingRow>
-                    <fl:SettingRow Title="启用唤醒动画" Hint="收起时为圆形，展开后为胶囊">
-                        <fl:FluentToggle IsChecked="{Binding IslandWakeAnimation, Mode=TwoWay}"
-                                         Label="启用唤醒动画" />
-                    </fl:SettingRow>
+            <fl:SettingRow Title="显示灵动岛">
+                <fl:FluentToggle IsChecked="{Binding ShowIsland, Mode=TwoWay}" Label="显示灵动岛" />
+            </fl:SettingRow>
+            <fl:SettingRow Title="距屏幕顶部距离">
+                <fl:NumberBox Minimum="0" Maximum="200" Step="1" Suffix=" px"
+                              Value="{Binding IslandTopMargin, Mode=TwoWay}" Label="距屏幕顶部距离" />
+            </fl:SettingRow>
+            <fl:SettingRow Title="上课倒计时阈值" Hint="距上课不超过该秒数时，岛展开为倒计时条">
+                <fl:NumberBox Minimum="5" Maximum="600" Step="5" Suffix=" 秒"
+                              Value="{Binding IslandCountdownSec, Mode=TwoWay}" Label="上课倒计时阈值" />
+            </fl:SettingRow>
+            <fl:SettingRow Title="提醒条宽度" Hint="上课 / 下课提示胶囊的宽度">
+                <fl:NumberBox Minimum="160" Maximum="900" Step="10" Suffix=" px"
+                              Value="{Binding IslandAlertWidth, Mode=TwoWay}" Label="提醒条宽度" />
+            </fl:SettingRow>
+            <fl:SettingRow Title="提醒条停留" Hint="提示保持多久后收起">
+                <fl:NumberBox Minimum="200" Maximum="10000" Step="50" Suffix=" ms"
+                              Value="{Binding IslandAlertHoldMs, Mode=TwoWay}" Label="提醒条停留" />
+            </fl:SettingRow>
+            <fl:SettingRow Title="仅全屏时隐藏" Hint="全屏看视频 / 演示时自动让位">
+                <fl:FluentToggle IsChecked="{Binding IslandHideOnFullscreen, Mode=TwoWay}"
+                                 Label="仅全屏时隐藏" />
+            </fl:SettingRow>
+            <fl:SettingRow Title="启用唤醒动画" Hint="收起时为圆形，展开后为胶囊">
+                <fl:FluentToggle IsChecked="{Binding IslandWakeAnimation, Mode=TwoWay}"
+                                 Label="启用唤醒动画" />
+            </fl:SettingRow>
         </fl:SettingGroup>
 
-        <!-- 副岛 -->
-        <fl:SettingGroup Title="副岛" Icon="{StaticResource Icon.Capsule}" TileColor="#FF038387">
-                    <fl:SettingRow Title="显示副岛" Hint="显示在主岛右侧">
-                        <fl:FluentToggle IsChecked="{Binding ShowSubIsland, Mode=TwoWay}" Label="显示副岛" />
-                    </fl:SettingRow>
-                    <fl:SettingRow Title="默认收成圆形">
-                        <fl:FluentToggle IsChecked="{Binding SubIslandDefaultCollapsed, Mode=TwoWay}"
-                                         Label="默认收成圆形" />
-                    </fl:SettingRow>
-                    <fl:SettingRow Title="无内容自动收起" Hint="设为 0 表示不自动收起">
-                        <fl:NumberBox Minimum="0" Maximum="600" Step="1" Suffix=" 秒"
-                                      Value="{Binding SubIslandAutoCollapseSec, Mode=TwoWay}"
-                                      Label="无内容自动收起" />
-                    </fl:SettingRow>
+        <!-- 岛预览 + 小部件管理（v4） -->
+        <fl:SettingGroup Title="灵动岛与小部件" Icon="{StaticResource Icon.Capsule}" TileColor="#FF038387"
+                         Note="上方是灵动岛的实时预览：把下方卡片拖到岛上即可添加；把岛上某一段向下拖出岛外即可移除">
+
+            <!-- 拖放区：胶囊本体 + 拖拽提示 -->
+            <Border x:Name="DropZone" AllowDrop="True" Margin="14,12,14,4"
+                    DragOver="OnPreviewDragOver" DragLeave="OnPreviewDragLeave" Drop="OnPreviewDrop"
+                    Background="#01000000" CornerRadius="12" Padding="10,14" MinHeight="76">
+                <StackPanel>
+                    <Viewbox Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Center">
+                        <Border x:Name="PreviewCapsule" Height="40" CornerRadius="20"
+                                Background="#FF1C1C1E" Padding="16,0"
+                                BorderThickness="1" BorderBrush="Transparent">
+                            <StackPanel x:Name="PreviewStrip" Orientation="Horizontal"
+                                        VerticalAlignment="Center" />
+                        </Border>
+                    </Viewbox>
+                    <TextBlock x:Name="DragHint" HorizontalAlignment="Center" Margin="0,10,0,0"
+                               Text="把下方卡片拖到岛上添加；把岛上的分段向下拖出岛外即可移除"
+                               FontSize="{DynamicResource FontSizeCaption}" Opacity="0.55"
+                               TextWrapping="Wrap" TextAlignment="Center" />
+                </StackPanel>
+            </Border>
+
+            <!-- 候选小部件卡片（每张卡里是它自己的实时预览） -->
+            <TextBlock Text="可添加的小部件" Margin="18,6,18,8" Opacity="0.7"
+                       FontSize="{DynamicResource FontSizeCaption}" />
+
+            <WrapPanel x:Name="PalettePanel" Margin="18,0,18,10" />
+
+            <!-- 自定义文本输入（点「自定义文本」卡片后展开） -->
+            <StackPanel x:Name="CustomTextPanel" Visibility="Collapsed" Margin="18,0,18,12">
+                <TextBox x:Name="CustomTextBox" MaxLength="60" Style="{StaticResource SearchTextBox}"
+                         ToolTip="输入要显示在岛上的文本（60 字以内）" />
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+                    <Button Content="添加到岛" Click="OnAddCustomText"
+                            Style="{StaticResource AccentButton}" Padding="12,4,12,5" />
+                    <Button Content="取消" Click="OnCancelCustomText" Margin="8,0,0,0"
+                            Style="{StaticResource SubtleButton}" Padding="12,4,12,5" />
+                </StackPanel>
+            </StackPanel>
+
+            <fl:SettingRow Title="天气小部件" Hint="在岛上显示实时天气（动画图标 + 温度），恒排最前">
+                <fl:FluentToggle IsChecked="{Binding IslandShowWeather, Mode=TwoWay}" Label="天气小部件" />
+            </fl:SettingRow>
+
+            <fl:SettingRow Title="课程文案字号" Hint="左侧课程名 / 倒计时文案的字号（10–28 px），与小部件字号互不影响">
+                <fl:NumberBox Minimum="10" Maximum="28" Step="1" Suffix=" px"
+                              Value="{Binding IslandCoreFont, Mode=TwoWay}" Label="课程文案字号" />
+            </fl:SettingRow>
+
+            <fl:SettingRow Title="小部件文字大小" Hint="右侧小部件（时钟 / 倒计时 / 天气等）的字号（9–20 px），天气图标随之等比缩放">
+                <fl:NumberBox Minimum="9" Maximum="20" Step="1" Suffix=" px"
+                              Value="{Binding IslandWidgetFont, Mode=TwoWay}" Label="小部件字号" />
+            </fl:SettingRow>
+
+            <TextBlock Text="已在岛上" Margin="18,8,18,4" Opacity="0.7"
+                       FontSize="{DynamicResource FontSizeCaption}" />
+            <StackPanel x:Name="WidgetList" Margin="12,0,12,0" />
+            <TextBlock x:Name="WidgetEmptyHint" Text="尚未添加小部件：把上方卡片拖到岛上即可"
+                       Margin="18,6,18,8" FontSize="{DynamicResource FontSizeCaption}" Opacity="0.6" />
+            <StackPanel Orientation="Horizontal" Margin="18,0,18,12">
+                <Button x:Name="ClearAllButton" Content="清空全部" Click="OnClearAll"
+                        Style="{StaticResource SubtleButton}" Padding="12,4,12,5" />
+            </StackPanel>
+        </fl:SettingGroup>
+
+        <!-- 防挡与防误触（v4） -->
+        <fl:SettingGroup Title="防挡与防误触" Icon="{StaticResource Icon.Shield}" TileColor="#FF8764B8"
+                         Note="下拉面板手势：在岛上按住并向下拖动即可展开；单击为渐隐让位，不再打开面板">
+            <fl:SettingRow Title="拖动避让" Hint="拖动窗口或文件时，标题栏或光标进入屏幕顶部区域，岛渐隐让位；离开后恢复">
+                <fl:FluentToggle IsChecked="{Binding IslandGuardDrag, Mode=TwoWay}" Label="拖动避让" />
+            </fl:SettingRow>
+            <fl:SettingRow Title="标题栏重叠时沉底" Hint="非最大化窗口的标题栏与岛重叠时，岛排在它的下一层；窗口最大化或移开后恢复置顶">
+                <fl:FluentToggle IsChecked="{Binding IslandGuardOverlap, Mode=TwoWay}" Label="标题栏重叠时沉底" />
+            </fl:SettingRow>
+            <fl:SettingRow Title="最大化时保持置顶" Hint="窗口最大化时，岛不沉底、保持置顶，只缩回紧凑形态；还原后恢复长条">
+                <fl:FluentToggle IsChecked="{Binding IslandGuardMaximize, Mode=TwoWay}" Label="最大化时缩短" />
+            </fl:SettingRow>
+            <fl:SettingRow Title="单击渐隐 3 秒" Hint="单击岛后渐隐并允许点击穿透，岛遮挡的位置可正常点击，3 秒后自动恢复">
+                <fl:FluentToggle IsChecked="{Binding IslandClickFade, Mode=TwoWay}" Label="单击渐隐 3 秒" />
+            </fl:SettingRow>
         </fl:SettingGroup>
     </StackPanel>
 </UserControl>

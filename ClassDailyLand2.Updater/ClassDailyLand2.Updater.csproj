@@ -19,8 +19,9 @@
 		<ImplicitUsings>enable</ImplicitUsings>
 		<LangVersion>latest</LangVersion>
 		<ApplicationIcon>..\Class Daily Land 2\Resources\icon.ico</ApplicationIcon>
-		<Company>Class Daily Land 2</Company>
-		<Copyright>© 2026 Class Daily Land 2</Copyright>
+		<AssemblyTitle>Class Daily Land 2 更新程序</AssemblyTitle>
+		<Product>Class Daily Land 2 更新程序</Product>
+		<Description>下载、校验并安装 Class Daily Land 2 的更新</Description>
 
 		<!--
 		  框架依赖 + 单文件夹：不再自带运行库。

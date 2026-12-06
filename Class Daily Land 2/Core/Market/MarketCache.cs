@@ -48,7 +48,7 @@ public static class MarketCache
                 Source = fetch.Source,
                 FetchedAt = fetch.FetchedAt,
                 GeneratedAt = fetch.Index.GeneratedAt,
-            });
+            }, durable: false);
         }
         catch (Exception)
         {

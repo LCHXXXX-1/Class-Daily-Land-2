@@ -1,353 +1,399 @@
 ﻿using ClassDailyLand2.Core;
-using System.Diagnostics;
-using System.Text;
-using System.Text.Json;
+using Windows.Media.Control;
+using Windows.Storage.Streams;
 
 namespace ClassDailyLand2.App.Integrations.Audio;
 
-/// <summary>一次 SMTC 采样结果。<see cref="Revision"/> 变化表示封面文件换过了。</summary>
+/// <summary>一次 SMTC 采样结果。<see cref="Revision"/> 全局单调递增，变化表示封面文件换过了。</summary>
 public sealed record MediaInfo(string Title, string Artist, bool Playing, int Revision, string? ArtPath)
 {
     public bool HasContent => !string.IsNullOrWhiteSpace(Title);
 }
 
 /// <summary>
-/// Windows 媒体控制（SMTC）桥。
+/// Windows 媒体会话（SMTC）桥 —— <b>直接调用 WinRT 系统 API</b>。
 ///
-/// <para><b>为什么走 PowerShell 而不是 P/Invoke</b>：<c>GlobalSystemMediaTransportControlsSessionManager</c>
-/// 是 WinRT 类型，纯 P/Invoke 拿不到（要做 CsWinRT ABI 互操作，还得给工程加 Windows SDK 投影）。
-/// 用 <c>powershell.exe</c> 跑一小段 WinRT 脚本是**零依赖且 Win10 1809+ 通用**的办法 ——
-/// 这也是 Python 版验证过的路径。</para>
+/// <para><b>为什么不再起独立进程做轮询</b>：旧实现常驻一个脚本进程，每秒打印一行 JSON。
+/// 它带来三个不可控因素：</para>
+/// <list type="number">
+///   <item><b>脚本可能根本起不来</b>：组策略 / 安全软件拦掉脚本运行时（例如禁止 <c>Add-Type</c>）时，
+///         进程一启动就退出，而调用方每秒重试一次 —— 表现成"每秒一个进程"，CPU、句柄、日志全部失控；</item>
+///   <item><b>多一层进程就多一层状态</b>：封面靠脚本写文件、序号靠脚本自己数，
+///         脚本重启后序号归零，宿主"按序号缓存封面"会串成上一首的封面；</item>
+///   <item><b>上课期间反复启停</b>时，每次都要付一次进程创建 + 运行时初始化的代价。</item>
+/// </list>
 ///
-/// <para>性能取舍：常驻一个 PowerShell 进程，每秒输出一行 JSON。上课期间会被
-/// <see cref="AudioService"/> 停掉，所以不是一直占着。</para>
+/// <para>本项目目标框架是 <c>net10.0-windows10.0.19041.0</c>，CsWinRT 投影随 SDK 一起提供，
+/// <c>Windows.Media.Control</c> 可以直接用：不需要额外依赖、不需要 P/Invoke、不需要子进程。
+/// 改成<b>事件驱动</b>之后，换歌 / 播放暂停由系统回调；封面由宿主自己写盘，
+/// 序号由宿主发放（<see cref="NewRevision"/>，全局单调，永不回退）。</para>
+///
+/// <para>生命周期：<see cref="Start"/> 是异步初始化的入口，重复调用安全（有在途标志与失败冷却）；
+/// <see cref="Stop"/> 退订并释放会话；<see cref="Dispose"/> 等价于 Stop。</para>
 /// </summary>
 public sealed class SmtcBridge : IDisposable
 {
+    /// <summary>初始化失败后的冷却时间：避免调用方每秒重试、把日志刷成一片。</summary>
+    static readonly TimeSpan RetryAfterFailure = TimeSpan.FromMinutes(5);
+
+    /// <summary>封面体积上限（8MB）：异常素材不至于把内存打爆。</summary>
+    const long MaxArtBytes = 8L * 1024 * 1024;
+
+    /// <summary>全局单调序号：跨实例、跨启停都不回退，宿主按它缓存封面就不会串图。</summary>
+    static int _revisionSeed;
+
+    static int NewRevision() => Interlocked.Increment(ref _revisionSeed);
+
     readonly string _dir;
     readonly Logger _log;
-    Process? _poll;
-    Thread? _reader;
-    volatile bool _running;
+
+    /// <summary>系统媒体会话管理器（一个进程只有一个）。</summary>
+    GlobalSystemMediaTransportControlsSessionManager? _manager;
+
+    volatile GlobalSystemMediaTransportControlsSession? _session;
+
     int _generation;
+    volatile bool _running;
+    bool _initializing;
+    DateTime _retryAtUtc = DateTime.MinValue;
+
+    /// <summary>当前曲目的 "标题|歌手"：变了才换封面、换序号。</summary>
+    string _lastKey = "";
+    int _revision;
+
+    /// <summary>采样串行化：事件可能连发（换歌与播放状态同时变），重叠会写两次封面。</summary>
+    int _refreshing;
+    bool _refreshAgain;
 
     public SmtcBridge(string directory, Logger log)
     {
         _dir = directory;
         _log = log;
-        try { Directory.CreateDirectory(_dir); } catch { /* 建不出来就在 Start 里报错 */ }
+        try { Directory.CreateDirectory(_dir); } catch { /* 建不出来在写封面时再报 */ }
+        CleanupLegacyScripts();
     }
 
+    /// <summary>封面文件路径（宿主读它建 BitmapImage）。</summary>
     public string ArtPath => Path.Combine(_dir, "art.png");
+
     public bool Running => _running;
 
-    /// <summary>可用性：找不到 powershell.exe 时整个功能自动降级（界面会说明原因）。</summary>
-    public static bool Available => File.Exists(PowerShellPath);
+    /// <summary>系统是否提供该 API：需要 Windows 10 1809（17763）及以上。</summary>
+    public static bool Available => OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17763);
 
-    static string PowerShellPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.System),
-        "WindowsPowerShell", "v1.0", "powershell.exe");
-
-    /// <summary>每采样到一行就回调（**在后台线程**，调用方自己切 UI 线程）。</summary>
+    /// <summary>每采样到一次就回调（<b>在线程池线程</b>，调用方自己切 UI 线程）。</summary>
     public event Action<MediaInfo>? Sampled;
 
     // ————————————————————— 启停 —————————————————————
 
-    public void Start()
+    /// <summary>
+    /// 启动（异步初始化）。返回 true 表示本次真的发起了初始化 —— 调用方据此只记一条日志，
+    /// 而不是每秒喊一次"启动"（冷却/在途时这里返回 false，且不开新任务）。
+    /// </summary>
+    public bool Start()
     {
-        if (_running || !Available) return;
-        var script = EnsureScript(PollScript, "poll.ps1");
-        if (script is null) return;
+        if (_running || _initializing || !Available) return false;
+        if (DateTime.UtcNow < _retryAtUtc) return false;   // 冷却中：静默跳过
 
+        _initializing = true;
+        var generation = ++_generation;
+
+        // ★ 走 Task.Run 而不是直接 `_ = InitAsync(...)`：WinRT 的 RequestAsync 在返回
+        //   Task 之前有一段**同步**激活开销（实测 200ms 上下），直接调会落在调用方线程上。
+        //   调用方是"每秒 tick 的 UI 线程"，那 200ms 就是启动瞬间可见的一次卡顿。
+        _ = Task.Run(() => InitAsync(generation));
+        return true;
+    }
+
+    async Task InitAsync(int generation)
+    {
         try
         {
-            var psi = new ProcessStartInfo(PowerShellPath)
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                // ★ 不重定向 stderr：子进程 stderr 管道约 4KB，没人读就会写满并**阻塞子进程**，
-                //   轮询脚本一挂，媒体卡就再也不刷新。要留 stderr 就得异步读，这里直接不接。
-                RedirectStandardError = false,
-                RedirectStandardInput = false,
-                StandardOutputEncoding = new UTF8Encoding(false),
-            };
-            psi.ArgumentList.Add("-NoProfile");
-            psi.ArgumentList.Add("-ExecutionPolicy");
-            psi.ArgumentList.Add("Bypass");
-            psi.ArgumentList.Add("-File");
-            psi.ArgumentList.Add(script);
-            psi.ArgumentList.Add("-ParentPid");
-            psi.ArgumentList.Add(Environment.ProcessId.ToString());
-            psi.ArgumentList.Add("-ArtPath");
-            psi.ArgumentList.Add(ArtPath);
+            var manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync()
+                .AsTask().ConfigureAwait(false);
 
-            _poll = Process.Start(psi);
-            if (_poll is null) return;
+            if (generation != _generation) return;   // 初始化期间被 Stop 了
+
+            _manager = manager;
+            _manager.CurrentSessionChanged += OnCurrentSessionChanged;
             _running = true;
-            var gen = ++_generation;
+            _log.Info("媒体桥：已接管系统媒体会话（WinRT 事件驱动，无子进程）");
 
-            _reader = new Thread(() => ReadLoop(_poll, gen))
-            {
-                IsBackground = true,
-                Name = "smtc-reader",
-            };
-            _reader.Start();
-            _log.Info("媒体桥：已启动 SMTC 轮询");
+            AttachSession(SafeCurrentSession());
         }
         catch (Exception ex)
         {
-            _log.Warn("媒体桥启动失败：" + ex.Message);
-            Kill();
+            // 失败就进冷却：调用方每秒调 Start 也只会在 5 分钟后重试一次
+            _retryAtUtc = DateTime.UtcNow + RetryAfterFailure;
+            _log.Warn($"媒体桥初始化失败（{RetryAfterFailure.TotalMinutes:0} 分钟内不再重试）：" +
+                      $"{ex.GetType().Name}：{ex.Message}");
+        }
+        finally
+        {
+            // ★ 必须无条件清：初始化途中被 Stop() 打断时 generation 已经变了，
+            //   若这里跟着条件跳过，_initializing 会永久停在 true —— 于是"进教室时正好在
+            //   初始化"这一下之后，桥就再也起不来了（Start 被这个标志挡住）。
+            //   这个标志只是"别开第二个初始化"，而 Start 的入口判断已经保证不会有第二个。
+            _initializing = false;
         }
     }
 
     public void Stop()
     {
-        if (!_running && _poll is null) return;
+        if (!_running && _manager is null && _session is null) return;
+
         _running = false;
-        _generation++;
-        Kill();
-        _log.Info("媒体桥：已停止 SMTC 轮询");
-    }
+        _generation++;              // 让在途初始化作废
+        DetachSession();
 
-    void Kill()
-    {
-        try
+        if (_manager is not null)
         {
-            if (_poll is { HasExited: false }) _poll.Kill(entireProcessTree: true);
+            try { _manager.CurrentSessionChanged -= OnCurrentSessionChanged; }
+            catch { /* 会话管理器归系统管，退订失败不影响后续 */ }
+            _manager = null;
         }
-        catch { /* 已经退出 */ }
-        try { _poll?.Dispose(); } catch { }
-        _poll = null;
-        _reader = null;
+
+        _log.Info("媒体桥：已释放系统媒体会话");
     }
 
-    void ReadLoop(Process process, int generation)
+    public void Dispose() => Stop();
+
+    // ————————————————————— 会话订阅 —————————————————————
+
+    GlobalSystemMediaTransportControlsSession? SafeCurrentSession()
     {
+        try { return _manager?.GetCurrentSession(); }
+        catch { return null; }
+    }
+
+    void OnCurrentSessionChanged(GlobalSystemMediaTransportControlsSessionManager sender,
+                                 CurrentSessionChangedEventArgs args)
+    {
+        if (!_running) return;
+        AttachSession(SafeCurrentSession());
+    }
+
+    void AttachSession(GlobalSystemMediaTransportControlsSession? session)
+    {
+        DetachSession();
+        _session = session;
+
+        if (session is null)
+        {
+            // 没有会话（没开播放器）：主动推一条空采样，让界面走"停止 N 秒后收起"的规则
+            Publish("", "", false);
+            return;
+        }
+
         try
         {
-            while (!process.HasExited)
-            {
-                var line = process.StandardOutput.ReadLine();
-                if (line is null) break;
-                if (generation != _generation) break;
-                line = line.Trim();
-                if (line.Length == 0 || line[0] != '{') continue;
-
-                var info = Parse(line);
-                if (info is not null) Sampled?.Invoke(info);
-            }
+            session.MediaPropertiesChanged += OnMediaPropertiesChanged;
+            session.PlaybackInfoChanged += OnPlaybackInfoChanged;
         }
         catch (Exception ex)
         {
-            if (generation == _generation) _log.Warn("媒体桥读取异常：" + ex.Message);
+            _log.Trace("媒体桥订阅会话事件失败：" + ex.Message);
+        }
+
+        _ = RefreshAsync();     // 新会话先取一次当前状态
+    }
+
+    void DetachSession()
+    {
+        var session = _session;
+        _session = null;
+        if (session is null) return;
+        try { session.MediaPropertiesChanged -= OnMediaPropertiesChanged; } catch { }
+        try { session.PlaybackInfoChanged -= OnPlaybackInfoChanged; } catch { }
+    }
+
+    void OnMediaPropertiesChanged(GlobalSystemMediaTransportControlsSession sender,
+                                  MediaPropertiesChangedEventArgs args) => _ = RefreshAsync();
+
+    void OnPlaybackInfoChanged(GlobalSystemMediaTransportControlsSession sender,
+                               PlaybackInfoChangedEventArgs args) => _ = RefreshAsync();
+
+    // ————————————————————— 采样 —————————————————————
+
+    async Task RefreshAsync()
+    {
+        if (Interlocked.Exchange(ref _refreshing, 1) == 1)
+        {
+            _refreshAgain = true;      // 合并连发事件：当前这次跑完再补一次
+            return;
+        }
+
+        try
+        {
+            do
+            {
+                _refreshAgain = false;
+                await FetchOnceAsync().ConfigureAwait(false);
+            }
+            while (_refreshAgain);
+        }
+        catch (Exception ex)
+        {
+            _log.Trace("媒体桥采样异常：" + ex.Message);
         }
         finally
         {
-            if (generation == _generation && _running)
-            {
-                // 脚本意外退出（比如 WinRT 初始化失败）：标记停止，下次 tick 会重试
-                _running = false;
-                Kill();
-            }
+            Interlocked.Exchange(ref _refreshing, 0);
         }
     }
 
-    static MediaInfo? Parse(string json)
+    async Task FetchOnceAsync()
     {
+        var session = _session;
+        if (session is null)
+        {
+            Publish("", "", false);
+            return;
+        }
+
+        string title;
+        string artist;
+        var playing = false;
+
         try
         {
-            using var doc = JsonDocument.Parse(json);
-            var root = doc.RootElement;
-            var title = Str(root, "title");
-            var artist = Str(root, "artist");
-            var status = Str(root, "status");
-            var rev = root.TryGetProperty("rev", out var r) && r.TryGetInt32(out var n) ? n : 0;
-            var art = Str(root, "art");
-            return new MediaInfo(
-                title,
-                artist,
-                string.Equals(status, "playing", StringComparison.OrdinalIgnoreCase),
-                rev,
-                art.Length == 0 ? null : art);
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
+            var props = await session.TryGetMediaPropertiesAsync().AsTask().ConfigureAwait(false);
+            title = (props?.Title ?? "").Trim();
+            artist = (props?.Artist ?? "").Trim();
 
-    static string Str(JsonElement root, string name) =>
-        root.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String
-            ? (v.GetString() ?? "").Trim()
-            : "";
+            var playback = session.GetPlaybackInfo();
+            playing = playback?.PlaybackStatus
+                      == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
 
-    // ————————————————————— 播放/暂停 —————————————————————
-
-    /// <summary>切换播放/暂停（异步，最多等 15 秒；不阻塞 UI）。</summary>
-    public void TogglePlayPause()
-    {
-        if (!Available) return;
-        var script = EnsureScript(ToggleScript, "toggle.ps1");
-        if (script is null) return;
-
-        var thread = new Thread(() =>
-        {
-            try
+            // 换歌才换封面：同一首暂停/播放不重复读缩略图
+            var key = title + "|" + artist;
+            var keyChanged = key != _lastKey;
+            if (keyChanged)
             {
-                var psi = new ProcessStartInfo(PowerShellPath)
-                {
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = true,
-                    // ★ 不重定向 stderr：子进程 stderr 管道约 4KB，没人读就会写满并**阻塞子进程**，
-                //   轮询脚本一挂，媒体卡就再也不刷新。要留 stderr 就得异步读，这里直接不接。
-                RedirectStandardError = false,
-                };
-                foreach (var a in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script })
-                    psi.ArgumentList.Add(a);
-
-                using var proc = Process.Start(psi);
-                if (proc is null) return;
-                proc.StandardOutput.ReadToEnd();
-                if (!proc.WaitForExit(15000))
-                {
-                    try { proc.Kill(entireProcessTree: true); } catch { }
-                }
+                // ★ 顺序不能反：先把封面读出来写进文件，再换序号、再回调。
+                //   反过来（先换序号）会有一瞬间"新序号 + 旧封面"，宿主按序号缓存之后
+                //   这一首就再也不会重新加载封面了。
+                var art = await ReadThumbnailAsync(props).ConfigureAwait(false);
+                WriteArt(art);
+                _lastKey = key;
+                _revision = NewRevision();
             }
-            catch (Exception ex)
-            {
-                _log.Warn("媒体桥切换播放失败：" + ex.Message);
-            }
-        })
-        { IsBackground = true, Name = "smtc-toggle" };
-        thread.Start();
-    }
-
-    // ————————————————————— 脚本 —————————————————————
-
-    string? EnsureScript(string content, string name)
-    {
-        try
-        {
-            var path = Path.Combine(_dir, name);
-            File.WriteAllText(path, content, new UTF8Encoding(false));
-            return path;
         }
         catch (Exception ex)
         {
-            _log.Warn($"媒体桥写脚本失败（{name}）：" + ex.Message);
-            return null;
+            // 会话可能在取属性的一瞬间被关掉（播放器退出）：按"没有内容"处理即可
+            _log.Trace("媒体桥读取会话失败：" + ex.Message);
+            Publish("", "", false);
+            return;
         }
+
+        Publish(title, artist, playing);
     }
 
     /// <summary>
-    /// 轮询脚本：每秒输出一行 JSON（title/artist/status/rev/art）。
-    /// 父进程退出时自己退出，避免留下孤儿 PowerShell。
-    /// 换歌时把封面写成 art.png（先写 .tmp 再改名，读的一侧不会拿到半张图）。
+    /// 把缩略图读成字节数组。用 <see cref="DataReader"/> 而不是 <c>AsStreamForRead</c>：
+    /// 后者在 .NET 5+ 里要额外引 System.Runtime.WindowsRuntime，这里没必要。
     /// </summary>
-    const string PollScript = """
-param([int]$ParentPid = 0, [string]$ArtPath = "")
+    static async Task<byte[]?> ReadThumbnailAsync(
+        GlobalSystemMediaTransportControlsSessionMediaProperties? props)
+    {
+        var thumb = props?.Thumbnail;
+        if (thumb is null) return null;
 
-$ErrorActionPreference = 'Stop'
-[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
-Add-Type -AssemblyName System.Runtime.WindowsRuntime | Out-Null
+        try
+        {
+            var stream = await thumb.OpenReadAsync().AsTask().ConfigureAwait(false);
+            if (stream is null) return null;
 
-$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
-  $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and
-  $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
-function Await($op, $ty) {
-  $m = $asTaskGeneric.MakeGenericMethod($ty)
-  $t = $m.Invoke($null, @($op))
-  $t.Wait(-1) | Out-Null
-  $t.Result
-}
+            var size = stream.Size;
+            if (size == 0 || size > MaxArtBytes) return null;
 
-$mgrType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime]
-$propsType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties, Windows.Media.Control, ContentType=WindowsRuntime]
-$streamType = [Windows.Storage.Streams.IRandomAccessStreamWithContentType, Windows.Storage.Streams, ContentType=WindowsRuntime]
-
-$mgr = Await ($mgrType::RequestAsync()) ($mgrType)
-$rev = 0
-$lastKey = ''
-
-while ($true) {
-  if ($ParentPid -gt 0) {
-    $parent = Get-Process -Id $ParentPid -ErrorAction SilentlyContinue
-    if ($null -eq $parent) { exit }
-  }
-
-  $title = ''; $artist = ''; $status = 'none'
-  try {
-    $s = $mgr.GetCurrentSession()
-    if ($s -ne $null) {
-      $p = Await ($s.TryGetMediaPropertiesAsync()) ($propsType)
-      $st = [int]$s.GetPlaybackInfo().PlaybackStatus
-      if ($st -eq 4) { $status = 'playing' }
-      elseif ($st -eq 5) { $status = 'paused' }
-      else { $status = 'other' }
-      $title = [string]$p.Title
-      $artist = [string]$p.Artist
-
-      $key = $title + '|' + $artist
-      if ($ArtPath -ne '' -and $key -ne $lastKey) {
-        $lastKey = $key
-        $rev = $rev + 1
-        $wrote = $false
-        try {
-          $thumb = $p.Thumbnail
-          if ($thumb -ne $null) {
-            $rs = Await ($thumb.OpenReadAsync()) ($streamType)
-            if ($rs -ne $null -and $rs.Size -gt 0 -and $rs.Size -lt 8000000) {
-              $net = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($rs)
-              $ms = New-Object System.IO.MemoryStream
-              $net.CopyTo($ms)
-              $bytes = $ms.ToArray()
-              $net.Dispose(); $ms.Dispose(); $rs.Dispose()
-              $tmp = $ArtPath + '.tmp'
-              [System.IO.File]::WriteAllBytes($tmp, $bytes)
-              Move-Item -Force $tmp $ArtPath
-              $wrote = $true
+            using (stream)
+            using (var reader = new DataReader(stream))
+            {
+                await reader.LoadAsync((uint)size).AsTask().ConfigureAwait(false);
+                var bytes = new byte[size];
+                reader.ReadBytes(bytes);
+                reader.DetachStream();      // 流交给外层 using 关，别让 reader 代劳
+                return bytes;
             }
-          }
-        } catch { }
-        if (-not $wrote) { [System.IO.File]::Delete($ArtPath) }
-      }
+        }
+        catch
+        {
+            return null;   // 缩略图拿不到就只显示文字
+        }
     }
-  } catch { }
 
-  $o = @{ title = $title; artist = $artist; status = $status; rev = $rev; art = $(if ($ArtPath -ne '' -and (Test-Path $ArtPath)) { $ArtPath } else { '' }) }
-  [Console]::Out.WriteLine(($o | ConvertTo-Json -Compress))
-  [Console]::Out.Flush()
-  Start-Sleep -Milliseconds 1000
-}
-""";
+    void WriteArt(byte[]? bytes)
+    {
+        try
+        {
+            var path = ArtPath;
+            if (bytes is null || bytes.Length == 0)
+            {
+                if (File.Exists(path)) File.Delete(path);
+                return;
+            }
 
-    /// <summary>只切换播放/暂停，跑完就退出（点一下岛上的按钮用）。</summary>
-    const string ToggleScript = """
-$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Runtime.WindowsRuntime | Out-Null
+            // 先写 .tmp 再改名：读的一侧（AudioService / 媒体卡）永远拿不到半张图
+            var tmp = path + ".tmp";
+            File.WriteAllBytes(tmp, bytes);
+            File.Move(tmp, path, overwrite: true);
+        }
+        catch (Exception ex)
+        {
+            _log.Trace("媒体桥写封面失败：" + ex.Message);
+        }
+    }
 
-$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
-  $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and
-  $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
-function Await($op, $ty) {
-  $m = $asTaskGeneric.MakeGenericMethod($ty)
-  $t = $m.Invoke($null, @($op))
-  $t.Wait(-1) | Out-Null
-  $t.Result
-}
+    void Publish(string title, string artist, bool playing)
+    {
+        bool hasArt;
+        try { hasArt = File.Exists(ArtPath); } catch { hasArt = false; }
 
-$mgrType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime]
-try {
-  $mgr = Await ($mgrType::RequestAsync()) ($mgrType)
-  $s = $mgr.GetCurrentSession()
-  if ($s -ne $null) {
-    $s.TryTogglePlayPauseAsync() | Out-Null
-  }
-} catch { }
-""";
+        var info = new MediaInfo(title, artist, playing, _revision, hasArt ? ArtPath : null);
+        try { Sampled?.Invoke(info); }
+        catch (Exception ex) { _log.Trace("媒体桥回调异常：" + ex.Message); }
+    }
 
-    public void Dispose() => Stop();
+    // ————————————————————— 播放/暂停 —————————————————————
+
+    /// <summary>切换播放/暂停（异步，不阻塞调用方）。</summary>
+    public void TogglePlayPause()
+    {
+        var session = _session;
+        if (session is null) return;
+        _ = ToggleAsync(session);
+    }
+
+    async Task ToggleAsync(GlobalSystemMediaTransportControlsSession session)
+    {
+        try
+        {
+            await session.TryTogglePlayPauseAsync().AsTask().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _log.Warn("媒体桥切换播放失败：" + ex.Message);
+        }
+    }
+
+    // ————————————————————— 旧实现的残留 —————————————————————
+
+    /// <summary>
+    /// 删掉旧版（脚本轮询）在数据目录里留下的两个脚本文件。
+    /// 不删也无害，但它们会让下次排查的人以为"这里还在跑脚本"。
+    /// </summary>
+    void CleanupLegacyScripts()
+    {
+        foreach (var name in new[] { "poll.ps1", "toggle.ps1" })
+        {
+            try
+            {
+                var path = Path.Combine(_dir, name);
+                if (File.Exists(path)) File.Delete(path);
+            }
+            catch { /* 删不掉就算了 */ }
+        }
+    }
 }

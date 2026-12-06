@@ -10,10 +10,10 @@ public enum NoticeLevel
 }
 
 /// <summary>
-/// 宿主交给插件的一切能力。共 51 个成员，分八组：
+/// 宿主交给插件的一切能力。共 52 个成员，分八组：
 /// <list type="number">
 ///   <item>元信息与日志（8）</item>
-///   <item>显示位注册（11）</item>
+///   <item>显示位注册（12）</item>
 ///   <item>只读数据（14）</item>
 ///   <item>插件私有存储（5）</item>
 ///   <item>宿主动作（8）</item>
@@ -71,8 +71,14 @@ public interface IPluginHost
     /// <summary>主岛右侧徽标位。</summary>
     string RegisterIslandBadge(IslandBadgeSpec spec);
 
-    /// <summary>副岛内容位。</summary>
+    /// <summary>副岛内容位。副岛已取消（契约 v4）：注册仍被接受但不再显示，请改用 <see cref="RegisterIslandWidget"/>。</summary>
     string RegisterSubIsland(SubIslandSpec spec);
+
+    /// <summary>
+    /// 灵动岛小部件位（契约 v4 新增，可注册多个）。注册后进入「设置 → 灵动岛 → 添加小部件」，
+    /// 用户添加后显示在岛的小部件区，岛长度随之自动伸缩。
+    /// </summary>
+    string RegisterIslandWidget(IslandWidgetSpec spec);
 
     /// <summary>下拉面板位（可注册多个，宿主并排显示）。</summary>
     string RegisterPanel(PanelSpec spec);
@@ -197,7 +203,7 @@ public interface IPluginHost
     /// <summary>显示/隐藏灵动岛。</summary>
     void ShowIsland(bool show);
 
-    /// <summary>展开/收起副岛（收起是 40×40 的圆，展开是长条）。</summary>
+    /// <summary>展开/收起副岛。副岛已取消（契约 v4）：调用被接受但无效果。</summary>
     void SetSubIslandExpanded(bool expanded);
 
     // ═══════════════ 六、事件 ═══════════════

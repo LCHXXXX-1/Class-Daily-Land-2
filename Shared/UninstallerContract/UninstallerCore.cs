@@ -101,6 +101,19 @@ public static class UninstallerCore
         var tempExe = Path.Combine(tempDir, Path.GetFileName(self));
         File.Copy(self, tempExe, overwrite: true);
 
+        // 一次性令牌：第二跳必须出示与 Temp 会话文件一致的随机串。
+        // 目的不是绝对防住同用户伪造（同用户理论上读得到文件），
+        // 而是让"随手拿卸载器 exe 传参删目录"这种直接调用失效，逼攻击者先完成一次真实第一跳。
+        var token = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
+        var tokenFile = Path.Combine(tempDir, "session.key");
+        try { File.WriteAllText(tokenFile, token); }
+        catch (Exception ex)
+        {
+            MessageBox.Show("无法建立卸载会话：" + ex.Message, Title(spec),
+                MessageBoxButton.OK, MessageBoxImage.Error);
+            return 1;
+        }
+
         var psi = new ProcessStartInfo
         {
             FileName = tempExe,
@@ -109,7 +122,9 @@ public static class UninstallerCore
         };
         psi.ArgumentList.Add("--relocated");
         psi.ArgumentList.Add("--install-dir");
-        psi.ArgumentList.Add(installDir);
+        psi.ArgumentList.Add(Path.GetFullPath(installDir));
+        psi.ArgumentList.Add("--token-file");
+        psi.ArgumentList.Add(tokenFile);
         psi.ArgumentList.Add(keepData ? "--keep-data" : "--purge");
 
         Process.Start(psi)?.Dispose();
@@ -147,7 +162,26 @@ public static class UninstallerCore
     static int RunRelocated(string[] args, UninstallerSpec spec)
     {
         var installDir = ParseArg(args, "--install-dir");
+        var tokenFile = ParseArg(args, "--token-file");
         var keepData = args.Any(a => string.Equals(a, "--keep-data", StringComparison.OrdinalIgnoreCase));
+
+        // ★ 第二跳不再无条件信任命令行：先验"确实来自一次真实的第一跳"，再复跑护栏。
+        //   旧实现里任何人（或恶意脚本）都可以直接
+        //   `ClassDailyLand2.Uninstaller.exe --relocated --install-dir <任意目录> --purge`
+        //   触发无人值守的递归删除——第一跳的 Temp/盘根护栏在这条路上全部失效。
+        if (!VerifySession(tokenFile, spec))
+        {
+            MessageBox.Show("无效的卸载会话令牌，已中止（请勿直接运行 Temp 副本）。",
+                Title(spec), MessageBoxButton.OK, MessageBoxImage.Error);
+            return 1;
+        }
+        if (!IsDeletableInstallDir(installDir, spec, out var dirError))
+        {
+            MessageBox.Show("卸载目标未通过安全检查，已中止：" + dirError,
+                Title(spec), MessageBoxButton.OK, MessageBoxImage.Error);
+            return 1;
+        }
+        installDir = dirError;   // IsDeletableInstallDir 返回归一化后的全路径
 
         var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
         var window = new UninstallProgressWindow(spec.ProductName);
@@ -170,6 +204,78 @@ public static class UninstallerCore
 
         app.Run(window);
         return exitCode;
+    }
+
+    /// <summary>
+    /// 校验第二跳出示的会话令牌：必须是"卸载器自己的 Temp 目录"下的 session.key，
+    /// 内容形如 GUID+GUID，读取后立即删除（一次性）。任何一步失败都拒绝。
+    /// </summary>
+    static bool VerifySession(string? tokenFile, UninstallerSpec spec)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(tokenFile)) return false;
+            var full = Path.GetFullPath(tokenFile);
+            var expectedDir = Path.GetFullPath(Path.Combine(Path.GetTempPath(), spec.TempFolderName));
+            var root = Path.GetDirectoryName(full);
+            if (root is null || !string.Equals(root, expectedDir, StringComparison.OrdinalIgnoreCase)) return false;
+            if (Path.GetFileName(full) != "session.key") return false;
+            if (!File.Exists(full)) return false;
+
+            var token = File.ReadAllText(full).Trim();
+            File.Delete(full);   // 一次性的：出示过就作废
+            return token.Length == 64 && token.All(char.IsAsciiHexDigitLower);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 删除目标复核（成功时 error 参数返回归一化全路径）：
+    /// 必须是绝对路径、不是盘根、不在 %TEMP%/%windir% 之下；
+    /// 且要么与注册表 InstallLocation 一致，要么目录里确实装着主程序 exe ——
+    /// "拿卸载器删任意目录"这条路就此封死。
+    /// </summary>
+    static bool IsDeletableInstallDir(string? installDir, UninstallerSpec spec, out string error)
+    {
+        error = "";
+        if (string.IsNullOrWhiteSpace(installDir)) { error = "缺少 --install-dir"; return false; }
+
+        string full;
+        try { full = Path.GetFullPath(installDir); }
+        catch (Exception ex) { error = ex.Message; return false; }
+
+        var root = Path.GetPathRoot(full)?.TrimEnd(Path.DirectorySeparatorChar);
+        if (!string.IsNullOrEmpty(root) &&
+            string.Equals(full.TrimEnd(Path.DirectorySeparatorChar), root, StringComparison.OrdinalIgnoreCase))
+        { error = "目标是盘根：" + full; return false; }
+
+        var temp = Path.GetTempPath();
+        if (full.StartsWith(temp, StringComparison.OrdinalIgnoreCase))
+        { error = "目标在临时目录里：" + full; return false; }
+        var windir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        if (!string.IsNullOrEmpty(windir) &&
+            full.StartsWith(Path.GetFullPath(windir), StringComparison.OrdinalIgnoreCase))
+        { error = "目标是 Windows 目录：" + full; return false; }
+        if (!Directory.Exists(full))
+        { error = "目标不存在：" + full; return false; }
+
+        // 与注册表一致？（第一跳的删的就是它，最可信）
+        var registered = ResolveInstallLocation(spec);
+        if (registered is not null &&
+            string.Equals(full.TrimEnd(Path.DirectorySeparatorChar),
+                          Path.GetFullPath(registered).TrimEnd(Path.DirectorySeparatorChar),
+                          StringComparison.OrdinalIgnoreCase))
+        { error = full; return true; }
+
+        // 不一致：目录里必须真有主程序 exe（真实安装位置的自证）
+        if (File.Exists(Path.Combine(full, spec.AppExeName)))
+        { error = full; return true; }
+
+        error = "既与注册表安装位置不符，目录里也没有主程序 " + spec.AppExeName + "：" + full;
+        return false;
     }
 
     static async Task<int> DoUninstallAsync(
@@ -331,13 +437,26 @@ public static class UninstallerCore
         spec.PreserveDirs.Contains(rootEntryName, StringComparer.OrdinalIgnoreCase)
         || spec.PreserveFiles.Contains(rootEntryName, StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// 递归删除目录。★ 遇到 junction / symlink 目录**只删链接本身，绝不钻进目标**——
+    /// 否则"删安装目录"会变成"删链接指向的任意目录"（恶意插件在 plugins\&lt;id&gt; 放一个
+    /// 指向文档库的链接，--purge 卸载时就会连带清空用户资料）。
+    /// </summary>
     static void DeleteTree(string dir)
     {
-        foreach (var file in Directory.EnumerateFiles(dir))
+        // 先物化再删：边枚举边删除可能让枚举器抛"目录已被修改"
+        foreach (var file in Directory.EnumerateFiles(dir).ToList())
             DeleteOneFile(file);
 
-        foreach (var sub in Directory.EnumerateDirectories(dir))
+        foreach (var sub in Directory.EnumerateDirectories(dir).ToList())
+        {
+            if ((File.GetAttributes(sub) & FileAttributes.ReparsePoint) != 0)
+            {
+                Directory.Delete(sub);   // 链接本身（删除不会影响目标内容）
+                continue;
+            }
             DeleteTree(sub);
+        }
 
         Directory.Delete(dir);
     }
@@ -368,6 +487,8 @@ public static class UninstallerCore
     static void ScheduleSelfDelete()
     {
         var dir = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+        // 路径会拼进 cmd 字符串：用户名含 " & | < > ^ % ! 等元字符时宁可留在 Temp，也不给注入开门
+        if (dir.Any(c => c < 0x20 || "\"&|<>^%!`".IndexOf(c) >= 0)) return;
         try
         {
             Process.Start(new ProcessStartInfo("cmd.exe",

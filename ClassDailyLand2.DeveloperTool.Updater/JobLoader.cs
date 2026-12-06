@@ -44,6 +44,10 @@ internal static class JobLoader
                 return null;
             }
 
+            // ★ job.json 躺在用户可写的 %Temp%：从 IDE 写到更新器读之间可被同用户进程整份改写。
+            if (!JobGuard.Validate(job, out error))
+                return null;
+
             return job;
         }
 
@@ -97,6 +101,10 @@ internal static class JobLoader
         // 照那个值跑，IDE 的 projects\ 与三个 json 会被当成"旧文件"覆盖掉，所以这里无条件改成 IDE 名单。
         // 正规路径（--job）不动：IDE 侧组装 job.json 时填的就是这一份。
         synthesized.Preserve = IdePreserve.All();
+
+        // 手动救援路径（--url 四参数）同样过护栏：https + 强制 sha256 + 真实安装目录
+        if (!JobGuard.Validate(synthesized, out error))
+            return null;
 
         return synthesized;
     }

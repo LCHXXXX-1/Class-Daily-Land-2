@@ -9,7 +9,7 @@ namespace HelloPlugin;
 ///   · 元信息与日志   —— PluginId / DataDirectory / Log
 ///   · 私有存储       —— ReadState / WriteState / FlushState
 ///   · 主岛           —— RegisterIslandText / RegisterIslandBadge
-///   · 副岛           —— RegisterSubIsland
+///   · 岛小部件       —— RegisterIslandWidget（v4，用户在设置里拖上岛）
 ///   · 下拉面板       —— RegisterPanel（读 Snapshot / CoursesOfDay）
 ///   · 班级日常       —— RegisterBoardBadge / RegisterBoardSection / RegisterBoardAction
 ///   · 托盘           —— RegisterTrayAction
@@ -39,9 +39,12 @@ public sealed class HelloPlugin : IPlugin
         host.RegisterIslandBadge(new IslandBadgeSpec(
             () => new IslandBadge("DEMO", BadgeTone.Accent)));
 
-        // ——— 副岛 ———
-        host.RegisterSubIsland(new SubIslandSpec(
-            () => new SubIslandInfo("示例", $"第 {_launches} 次", 0.5)));
+        // ——— 岛小部件（v4）———
+        // 注册后出现在「设置 → 灵动岛 → 可添加的小部件」里，由用户拖到岛上；
+        // Content 每秒求值，返回 null 表示这一秒不显示。
+        host.RegisterIslandWidget(new IslandWidgetSpec(
+            Name: "示例",
+            Content: () => new IslandWidgetValue(_launches > 1 ? $"示例×{_launches}" : "示例")));
 
         // ——— 下拉面板：读宿主数据 ———
         host.RegisterPanel(new PanelSpec("示例面板", 210, () =>

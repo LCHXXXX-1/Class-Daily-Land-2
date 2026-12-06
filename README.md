@@ -52,7 +52,7 @@ Class Daily Land 2/                     主工程（WinExe）
     Storage/AtomicJson.cs               临时文件 + File.Replace 原子写
     Storage/DataPaths.cs                数据根（输出目录 settings\，不可写回退 LOCALAPPDATA）
   Integrations/                         内置集成（不是插件，随程序一起编译）
-    Audio/SmtcBridge.cs                 PowerShell + WinRT 桥，每秒一行 JSON（曲名/歌手/状态/封面）
+    Audio/SmtcBridge.cs                 WinRT 媒体会话桥（事件驱动，曲名/歌手/状态/封面，无子进程）
     Audio/AudioService.cs               采样翻译成"要不要显示、显示什么"（暂停 5s 后收起）
     Audio/MediaCardWindow.xaml(.cs)     点胶囊媒体片段后的展开卡（封面 64 + 播/停）
     Disaster/QuakeCalc.cs               烈度 / 横波到达时间 / 震级换算（逐行对齐 Python 版）
@@ -322,12 +322,13 @@ ClassDailyLand2.Uninstaller.exe / DeveloperTool.Uninstaller.exe
 
 - 数据来自 Windows 的全局媒体会话（`GlobalSystemMediaTransportControlsSessionManager`），
   所以 Spotify / 网易云 / 浏览器 / 系统播放器都能读到，不需要每个播放器单独适配。
-- 接入方式是 PowerShell + WinRT（`SmtcBridge`），宿主每 400ms 读一次 JSON 快照；
+- 接入方式是**进程内直接调 WinRT**（`SmtcBridge`，CsWinRT 投影随 SDK 提供，无额外依赖、无子进程）：
+  换歌 / 播放暂停由 `MediaPropertiesChanged` / `PlaybackInfoChanged` 事件驱动，不轮询；
   换歌时桥会把封面 PNG 写到 `settings\integrations\audio\art.png`（先写 `.tmp` 再改名，避免读到半个文件）。
 - **暂停后保留 5 秒**（`audio_hide_after_sec`）再收起；重新播放立刻回来。
   判定依据是"最后一次真正在播放的时刻"，不是"有没有曲目信息"—— 暂停时 SMTC 依然报着歌名，
   拿曲目信息判断会导致片段永远收不起来。
-- 上课期间整块隐藏并停掉后台轮询（省电、也不至于在讲台上弹歌名）。
+- 上课期间整块隐藏并释放媒体会话（省电、也不至于在讲台上弹歌名）。
 
 ### 灾害预警
 

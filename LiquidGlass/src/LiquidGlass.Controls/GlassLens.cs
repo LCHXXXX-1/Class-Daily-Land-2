@@ -158,6 +158,8 @@ public sealed class GlassLens : Panel
             if (!_registered) return;
             _registered = false;
             Animated.Remove(this);
+            // 卸下最后一个玻璃时把帧回调一起解掉，否则静态事件会一直按帧空转
+            UnhookTicker();
         };
     }
 
@@ -500,6 +502,11 @@ public sealed class GlassLens : Panel
         {
             if (!Animated[i].Step(dt)) Animated.RemoveAt(i);
         }
+
+        // ★ 全部停下了就解钩：`CompositionTarget.Rendering` 是静态事件，
+        //   只订阅不退订的话，动画结束后这张表虽然空了，回调还是会按帧进来
+        //   （应用活多久就白烧多久）。原来 `UnhookTicker` 从来没被调用过。
+        if (Animated.Count == 0) UnhookTicker();
     }
 
     /// <summary>推进一帧。返回是否还需要下一帧。</summary>

@@ -25,7 +25,7 @@
 
         <!-- ——————————————— 主题 ——————————————— -->
         <fl:SettingGroup Title="主题"
-                         Note="选中一个色系，按钮、开关、选中态会立刻换成该色">
+                         Note="选择色系后，按钮、开关与选中态即时应用该颜色">
             <!-- 色球只留球体（名字走悬停提示），「当前用哪套」放左侧说明，这一行才和其他行一样高 -->
             <fl:SettingRow x:Name="ThemeRow" Title="配色主题">
                 <WrapPanel x:Name="ThemeStrip" HorizontalAlignment="Right" MaxWidth="430" />
@@ -42,7 +42,7 @@
 
         <!-- ——————————————— 设置中心 · 背景（材质 + 参数在同一张卡） ——————————————— -->
         <fl:SettingGroup Title="设置中心背景" Note="{Binding MaterialNote}">
-            <fl:SettingRow Title="材质" Hint="四选一；云母 / 亚克力由 Windows 直接绘制半透明背板">
+            <fl:SettingRow Title="材质" Hint="四种材质可选；云母 / 亚克力由系统绘制半透明背板">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <!-- 四选一直接绑设置里的字符串：纯色 / 图片 / 云母 / 亚克力只能有一个 -->
                     <fl:SelectorBar x:Name="MaterialToggles"
@@ -61,12 +61,12 @@
             </fl:SettingRow>
 
             <fl:SettingRow x:Name="BgColorRow" Title="背景颜色"
-                           Hint="纯色材质生效，内容区会压一层薄雾保证可读">
+                           Hint="纯色材质下，内容区叠加半透明遮罩以保证可读性">
                 <WrapPanel x:Name="BgColorStrip" HorizontalAlignment="Right" MaxWidth="300" />
             </fl:SettingRow>
 
             <fl:SettingRow x:Name="BgImageRow" Title="背景图片"
-                           Hint="图片材质生效，按比例铺满窗口">
+                           Hint="图片材质下，背景按比例铺满窗口">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock x:Name="BgImageText"
                                MaxWidth="200"
@@ -86,7 +86,7 @@
 
         <!-- ——————————————— 班级日常 · 背景 ——————————————— -->
         <fl:SettingGroup Title="班级日常背景"
-                         Note="整块「班级日常」窗口的底色，和设置中心互不影响">
+                         Note="「班级日常」主窗口的背景，独立于设置中心">
             <fl:SettingRow Title="来源" Hint="跟随主题时用主题色；也可以单独指定颜色或图片">
                 <fl:SelectorBar SelectedValue="{Binding BoardBackground, Mode=TwoWay}">
                     <fl:SelectorItem Value="inherit" Label="跟随主题" />
@@ -96,12 +96,12 @@
             </fl:SettingRow>
 
             <fl:SettingRow x:Name="BoardColorRow" Title="背景颜色"
-                           Hint="「颜色」来源生效；深色底会自动把文字换成浅色">
+                           Hint="「颜色」来源下，深色背景自动切换为浅色文字">
                 <WrapPanel x:Name="BoardColorStrip" HorizontalAlignment="Right" MaxWidth="340" />
             </fl:SettingRow>
 
             <fl:SettingRow x:Name="BoardImageRow" Title="背景图片"
-                           Hint="「图片」来源生效，按比例铺满整窗，并压一层薄雾保证文字可读">
+                           Hint="「图片」来源下，背景按比例铺满窗口并叠加遮罩保证文字可读">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock x:Name="BoardImageText"
                                MaxWidth="180"
@@ -121,8 +121,8 @@
 
         <!-- ——————————————— 液态玻璃（总开关） ——————————————— -->
         <fl:SettingGroup Title="液态玻璃"
-                         Note="关掉后选中胶囊回到普通半透明样式，并且完全不再创建 DirectX 设备">
-            <fl:SettingRow Title="选中胶囊玻璃" Hint="折射玻璃（DirectX 渲染）；关掉 = 原来的普通样式">
+                         Note="关闭后选中胶囊恢复普通半透明样式，且不再创建 DirectX 设备">
+            <fl:SettingRow Title="选中胶囊玻璃" Hint="折射玻璃效果（DirectX 渲染）；关闭后恢复普通样式">
                 <fl:FluentToggle x:Name="GlassToggle" IsChecked="{Binding LiquidGlass, Mode=TwoWay}"
                                  Label="液态玻璃" />
             </fl:SettingRow>

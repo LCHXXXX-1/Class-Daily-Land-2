@@ -115,17 +115,19 @@ public static partial class DisasterSources
     }
 
     public static string NmcUrl(string province) =>
-        "http://www.nmc.cn/rest/findAlarm?pageNo=1&pageSize=50&signaltype=&signallevel=&province=" +
+        "https://www.nmc.cn/rest/findAlarm?pageNo=1&pageSize=50&signaltype=&signallevel=&province=" +
         Uri.EscapeDataString(province ?? "");
 
     public static string NmcNationwideUrl =>
-        "http://www.nmc.cn/rest/findAlarm?pageNo=1&pageSize=200&signaltype=&signallevel=&province=";
+        "https://www.nmc.cn/rest/findAlarm?pageNo=1&pageSize=200&signaltype=&signallevel=&province=";
 
     /// <summary>nmc 必须带这两个头，否则前置网关回 417。</summary>
+    /// <remarks>2026-11 实测 /rest/findAlarm 与页面均支持 https（预警数据明文走 http
+    /// 可被中间人伪造，切 https；若站点回退再改回）。</remarks>
     public static readonly IReadOnlyDictionary<string, string> NmcHeaders = new Dictionary<string, string>
     {
         ["X-Requested-With"] = "XMLHttpRequest",
-        ["Referer"] = "http://www.nmc.cn/publish/alarm.html",
+        ["Referer"] = "https://www.nmc.cn/publish/alarm.html",
     };
 
     // ————————————————————— 解析工具 —————————————————————

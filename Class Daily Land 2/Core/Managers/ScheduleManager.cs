@@ -28,19 +28,26 @@ public sealed class ScheduleManager
     public void Load()
     {
         var existed = System.IO.File.Exists(_paths.Schedule);
-        File = AtomicJson.Read(_paths.Schedule, Defaults.CreateSchedule).Normalize();
+        File = AtomicJson.Read(_paths.Schedule, Defaults.CreateSchedule, out var readFailed).Normalize();
         AdvanceMinutes = Math.Clamp(File.AdvanceMinutes, 0, 60);
         OffsetSeconds = Math.Clamp(File.TimeOffsetSeconds, -3600, 3600);
         Engine = new ScheduleEngine(File);
+        _degraded = readFailed;
         Logger.Current?.Trace($"[课表] 加载完成：课表 {File.Timetables.Count} 张（当前「{File.Active}」，节次 {Active.Periods.Count(p => p.IsValid)} 个），" +
                               $"提前 {AdvanceMinutes} 分钟，偏移 {OffsetSeconds}s，假期 {File.Holidays.Count} 段，调休 {File.MakeupDays.Count} 天" +
                               (File.TempAdjust.Matches(DateTime.Today) ? "，今天命中临时调课" : "") +
                               (existed ? "" : "（首次运行，写出默认课表）"));
-        if (!existed) Save();   // 首次运行落盘默认课表，便于用户编辑
+        if (!existed && !readFailed) Save();   // 首次运行落盘默认课表，便于用户编辑；读不动时绝不写
+        if (readFailed)
+            Logger.Current?.Warn("[课表] schedule.json 暂时读不出，内存暂用默认课表；磁盘恢复可读前不会回写");
     }
+
+    /// <summary>schedule.json 本次"读不动"：默认课表在恢复前不允许写回磁盘（见 SettingsManager 同款护栏）。</summary>
+    bool _degraded;
 
     public void Save()
     {
+        if (_degraded && !TryRecoverFromDisk()) return;
         Logger.Current?.Trace($"[课表] 保存 schedule.json（课表 {File.Timetables.Count} 张，活动表「{File.Active}」）");
         File.AdvanceMinutes = AdvanceMinutes;
         File.TimeOffsetSeconds = OffsetSeconds;
@@ -48,6 +55,26 @@ public sealed class ScheduleManager
         AtomicJson.Write(_paths.Schedule, File);
         Engine = new ScheduleEngine(File);
         Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// 恢复可读 → 以磁盘完好课表为准（本次会话在默认值上的改动丢弃并记日志，
+    /// 覆盖掉用户真实课表的代价远大于丢一次编辑）；仍读不动 → 放弃写盘。
+    /// 恒返回 false：恢复后内存已与磁盘对齐，不需要再写这一次。
+    /// </summary>
+    bool TryRecoverFromDisk()
+    {
+        var fresh = AtomicJson.Read(_paths.Schedule, Defaults.CreateSchedule, out var stillFailed);
+        if (stillFailed)
+        {
+            Logger.Current?.Error("[课表] schedule.json 仍读不出，放弃本次保存（防止默认课表覆盖已有数据）");
+            return false;
+        }
+        _degraded = false;
+        Logger.Current?.Warn("[课表] schedule.json 恢复可读：以磁盘数据为准，本次会话在默认值上的改动已丢弃");
+        Load();
+        Changed?.Invoke(this, EventArgs.Empty);
+        return false;
     }
 
     /// <summary>提前提醒分钟（需求：改 5 → 文案变成「下节 X · 5分钟后」）。</summary>

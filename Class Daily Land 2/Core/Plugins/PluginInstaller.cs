@@ -129,6 +129,7 @@ public static class PluginInstaller
         var target = Path.Combine(pluginsRoot, manifest.Id);
         var backup = target + ".bak-" + DateTime.Now.ToString("yyyyMMddHHmmss");
         var hadOld = Directory.Exists(target);
+        var moved = false;   // Move 备份是否真的发生了（决定失败时要不要删 target）
 
         if (hadOld && !overwrite)
             // 带上 id：界面要按它问"用新包覆盖吗"
@@ -139,8 +140,13 @@ public static class PluginInstaller
         {
             if (hadOld)
             {
+                // 备份名带 GUID：同一秒内两次安装（或残留同名 .bak）会让 Move 直接抛异常，
+                // 时间戳不够唯一。
+                backup = target + ".bak-" + DateTime.Now.ToString("yyyyMMddHHmmss") + "-" +
+                         Guid.NewGuid().ToString("N")[..8];
                 Logger.Current?.Trace($"[插件安装] 目标已存在，先备份：{target} → {backup}");
                 Directory.Move(target, backup);
+                moved = true;
             }
 
             Logger.Current?.Trace($"[插件安装] 复制 {sourceDir} → {target}");
@@ -149,9 +155,13 @@ public static class PluginInstaller
         catch (Exception ex)
         {
             Logger.Current?.Error($"[插件安装] 写入插件目录失败：{target}（{ex.Message}）");
-            // 还原：宁可回到装之前的样子，也不要留一个半截目录
-            TryDeleteDirectory(target);
-            if (hadOld && Directory.Exists(backup))
+            // 还原：宁可回到装之前的样子，也不要留一个半截目录。
+            // ★ 只删"确定是本次复制弄出来的"target：如果 Move 备份这一步就失败了
+            //   （目录被占用、跨盘等），target 里还是**完整的旧插件**，删掉它就是
+            //   "升级失败反而把用户的插件弄没了"。
+            if (moved)
+                TryDeleteDirectory(target);
+            if (moved && hadOld && Directory.Exists(backup))
             {
                 try { Directory.Move(backup, target); }
                 catch (Exception restoreEx) { Logger.Current?.Error($"[插件安装] 还原失败：{backup} → {target}（{restoreEx.Message}）"); }
@@ -159,7 +169,7 @@ public static class PluginInstaller
             return InstallOutcome.Fail("写入插件目录失败：" + ex.Message);
         }
 
-        if (hadOld) Retire(backup, pluginsRoot);
+        if (hadOld && moved) Retire(backup, pluginsRoot);
         Logger.Current?.Info($"[插件安装] 完成 {manifest.Id} v{manifest.Version} → {target}");
         return InstallOutcome.Good(manifest.Id, target);
     }

@@ -15,15 +15,27 @@ internal static class Cleanup
         var self = Environment.ProcessPath ?? "";
         var selfDir = self.Length > 0 ? Path.GetDirectoryName(self) : null;
 
-        var script = $"ping 127.0.0.1 -n 3 > nul & del /f /q \"{zipPath}\" > nul 2>&1" +
-                     $" & rd /s /q \"{workDir}\" > nul 2>&1";
+        // ★ 脚本拼给 cmd.exe 执行：路径里只要有引号/控制字符/cmd 元字符，闭合引号后
+        //   就是命令注入（JobGuard 已验过 job 字段，这里是最后一道闸）：
+        //   不安全的路径宁可不删，也绝不拼进脚本。
+        static bool Safe(string? p) => p is { Length: > 0 } && JobGuard.IsCmdPathSafe(p);
 
-        if (self.Length > 0)
+        var script = "ping 127.0.0.1 -n 3 > nul";
+        if (Safe(zipPath))
+            script += $" & del /f /q \"{zipPath}\" > nul 2>&1";
+        if (Safe(workDir))
+            script += $" & rd /s /q \"{workDir}\" > nul 2>&1";
+
+        if (Safe(self))
             script += $" & del /f /q \"{self}\" > nul 2>&1";
 
-        // 更新器是"整坨文件"：exe 删掉后它所在的临时目录也要一并清掉（含依赖 dll）
-        if (!string.IsNullOrWhiteSpace(selfDir))
+        // 更新器是"整坨文件"：exe 删掉后它所在的临时目录也要一并清掉（含依赖 dll）。
+        // 只清理"确实位于 %Temp%"的自身目录，避免把安装目录自身整个 rd 掉。
+        if (Safe(selfDir) &&
+            selfDir!.StartsWith(Path.GetTempPath(), StringComparison.OrdinalIgnoreCase))
             script += $" & rd /s /q \"{selfDir}\" > nul 2>&1";
+        else if (!string.IsNullOrWhiteSpace(selfDir))
+            log.Write("更新器不在临时目录下运行，跳过其所在目录的清理");
 
         try
         {

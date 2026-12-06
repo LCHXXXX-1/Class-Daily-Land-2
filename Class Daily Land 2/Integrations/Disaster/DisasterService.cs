@@ -88,6 +88,7 @@ public sealed class DisasterService : IDisposable
     double _lastIclPoll, _lastWeatherPoll, _lastCacheSave;
     int _wolfxFailStreak;
     bool _cacheDirty;
+    int _cacheWriteStamp;
 
     /// <summary>in-flight 超过这么久还没回来就判死（请求本身 10 秒必然超时返回）。</summary>
     const double StuckInFlightSec = 30;
@@ -686,7 +687,8 @@ public sealed class DisasterService : IDisposable
             Text: EmergencyText(focus),
             Ratio: ratio,
             BarColor: LevelBarColor(focus.Level),   // 底色跟着预估烈度：蓝/黄/橙/红
-            Level: focus.Level);
+            Level: focus.Level,
+            TotalSec: window);                      // 逐帧插值的分母，必须是这条预警的总时长
         if (_lastEmergencyText != Emergency.Text)
         {
             _lastEmergencyText = Emergency.Text;
@@ -1073,7 +1075,7 @@ public sealed class DisasterService : IDisposable
         return WeatherMutedByClass(level, _isInClass())
             ? $"已注入「{signal}{QuakeCalc.LevelWord(level)}预警」，但当前在上课中，低于橙色的气象预警会被静默 —— " +
               "换成橙色/红色才看得到"
-            : $"已注入「{signal}{QuakeCalc.LevelWord(level)}预警」：副岛已被它占住，天气应该已经挤到作业窗口、并在后面带上预警内容了";
+            : $"已注入「{signal}{QuakeCalc.LevelWord(level)}预警」：灵动岛已被预警接管，天气应已移至作业窗口并附带预警内容";
     }
 
     public void ClearDrill()
@@ -1158,16 +1160,25 @@ public sealed class DisasterService : IDisposable
         _lastCacheSave = now;
         _cacheDirty = false;
 
-        try
+        // ★ 写盘必须离开 UI 线程。这里是 Tick（每秒、UI 线程）调进来的，
+        //   而实测本机一次 20 字节的缓存写要 54ms（FlushFileBuffers 等杀软 + NTFS 日志）——
+        //   正好砸在灵动岛的合成节拍上，表现就是"每 30 秒卡一下、卡 80~120ms"。
+        //   缓存本身可重建（丢了就重下一份），所以既放到后台、也不强制刷盘。
+        var dto = new CacheDto { Quakes = _quakes.Values.TakeLast(8).ToList() };
+        var stamp = ++_cacheWriteStamp;
+        _ = Task.Run(() =>
         {
-            var dto = new CacheDto { Quakes = _quakes.Values.TakeLast(8).ToList() };
-            Core.Storage.AtomicJson.Write(_cachePath, dto);
-            _log.Trace($"[灾害] 灾害缓存已落盘（{_cachePath}，{dto.Quakes.Count} 条）");
-        }
-        catch (Exception ex)
-        {
-            _log.Warn("写灾害缓存失败：" + ex.Message);
-        }
+            if (stamp != _cacheWriteStamp) return;   // 期间又攒了更新的，这份不必写了
+            try
+            {
+                Core.Storage.AtomicJson.Write(_cachePath, dto, durable: false);
+                _log.Trace($"[灾害] 灾害缓存已落盘（{_cachePath}，{dto.Quakes.Count} 条）");
+            }
+            catch (Exception ex)
+            {
+                _log.Warn("写灾害缓存失败：" + ex.Message);
+            }
+        });
     }
 
     sealed class CacheDto

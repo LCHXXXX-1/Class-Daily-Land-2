@@ -173,6 +173,10 @@ public sealed partial class SettingsViewModel : ObservableObject
     public void Detach()
     {
         Flush();
+        // 防抖表停掉并置空：停着的 DispatcherTimer 不被 Dispatcher root，但留着它等于
+        // 给下一次误用（已 Detach 的 VM 再 WriteDelayed）埋了一个会改设置的活口。
+        _flushTimer?.Stop();
+        _flushTimer = null;
         PreviewChanged = null;
         _ctx.Settings.SettingsChanged -= OnSettingsChangedExternally;
     }
@@ -584,10 +588,14 @@ public sealed partial class SettingsViewModel : ObservableObject
         set => Write("weather_enabled", value);
     }
 
-    /// <summary>sub / main / off。</summary>
+    /// <summary>island / main / off（旧值 sub 按 island 显示）。</summary>
     public string WeatherShowOn
     {
-        get => S.Str("weather_show_on");
+        get
+        {
+            var v = S.Str("weather_show_on");
+            return v is "main" or "off" ? v : "island";
+        }
         set => Write("weather_show_on", value);
     }
 
@@ -653,22 +661,63 @@ public sealed partial class SettingsViewModel : ObservableObject
         set => Write("island_wake_animation", value);
     }
 
-    public bool ShowSubIsland
+    /// <summary>天气小部件开关（v4：天气上主岛，恒排小部件区最前）。</summary>
+    public bool IslandShowWeather
     {
-        get => S.Bool("show_sub_island");
-        set => Write("show_sub_island", value);
+        get => S.Bool("island_show_weather");
+        set => Write("island_show_weather", value);
     }
 
-    public bool SubIslandDefaultCollapsed
+    /// <summary>岛上小部件文字大小（DIP，9–20）。天气图标随字号等比缩放。</summary>
+    public int IslandWidgetFont
     {
-        get => S.Bool("sub_island_default_collapsed");
-        set => Write("sub_island_default_collapsed", value);
+        get => S.Int("island_widget_font");
+        set => Write("island_widget_font", Math.Clamp(value, 9, 20));
     }
 
-    public int SubIslandAutoCollapseSec
+    /// <summary>
+    /// 左侧课程文案字号（DIP，10–28）。与小部件字号**各自独立**：
+    /// 以前这里跟小部件共用（= 小部件 + 3），用户没法只要大课程名、或者只要大小部件。
+    /// </summary>
+    public int IslandCoreFont
     {
-        get => S.Int("sub_island_auto_collapse_sec");
-        set => WriteDelayed("sub_island_auto_collapse_sec", value);
+        get => S.Int("island_core_font");
+        set => Write("island_core_font", Math.Clamp(value, 10, 28));
+    }
+
+    /// <summary>用户添加的岛小部件列表（JSON 数组字符串，见 IslandWidgetStore）。</summary>
+    public string IslandWidgets
+    {
+        get => S.Str("island_widgets");
+        set => Write("island_widgets", value);
+    }
+
+    /// <summary>拖动窗口/文件靠近岛时渐隐避让。</summary>
+    public bool IslandGuardDrag
+    {
+        get => S.Bool("island_guard_drag");
+        set => Write("island_guard_drag", value);
+    }
+
+    /// <summary>普通窗口标题栏与岛重叠时，岛沉到窗口底层。</summary>
+    public bool IslandGuardOverlap
+    {
+        get => S.Bool("island_guard_overlap");
+        set => Write("island_guard_overlap", value);
+    }
+
+    /// <summary>前台窗口最大化时，岛缩回紧凑形态。</summary>
+    public bool IslandGuardMaximize
+    {
+        get => S.Bool("island_guard_maximize");
+        set => Write("island_guard_maximize", value);
+    }
+
+    /// <summary>单击岛渐隐 3 秒（点击穿透），防误触。</summary>
+    public bool IslandClickFade
+    {
+        get => S.Bool("island_click_fade");
+        set => Write("island_click_fade", value);
     }
 
     // ————————————————————— 课表与提醒 —————————————————————

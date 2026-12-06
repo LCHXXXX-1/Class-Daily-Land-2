@@ -57,7 +57,7 @@ internal sealed class PluginRuntime
 public sealed class PluginManager
 {
     /// <summary>本宿主实现的契约版本，与 <see cref="PluginManifest.HostApiVersion"/> 一致。</summary>
-    public static readonly Version ApiVersion = new(3, 0);
+    public static readonly Version ApiVersion = new(4, 0);
 
     /// <summary>
     /// 插件接口库版本（Abstractions 工程 csproj 里的 &lt;Version&gt;）。
@@ -451,11 +451,31 @@ public sealed class PluginManager
 
     public void RaiseTick(HostSnapshot snapshot)
     {
+        // 这一轮跑在 UI 线程上（AppController.Tick）：插件里的任何阻塞都会直接变成掉帧，
+        // 甚至把「点面板外面就关」用的低层鼠标钩子拖到系统超时。异常有 catch，耗时没有 ——
+        // 所以这里给每个插件计时，超过阈值就留一条痕迹，让"谁的 tick 慢"有据可查。
         foreach (var runtime in _runtimes.Values.ToList())
         {
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
             try { runtime.Host?.RaiseTick(new HostTickEventArgs(snapshot)); }
             catch (Exception ex) { Append(runtime.Id, "Tick 事件抛异常：" + Describe(ex)); }
+            finally { NoteSlowTick(runtime.Id, started); }
         }
+    }
+
+    /// <summary>慢 tick 的记账：每个插件 30 秒最多记一条，避免慢插件把日志刷爆。</summary>
+    readonly Dictionary<string, DateTime> _slowTickLoggedAt = new(StringComparer.OrdinalIgnoreCase);
+
+    void NoteSlowTick(string id, long startedTimestamp)
+    {
+        var elapsed = System.Diagnostics.Stopwatch.GetTimestamp() - startedTimestamp;
+        var ms = elapsed * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        if (ms < 50) return;
+
+        var now = DateTime.UtcNow;
+        if (_slowTickLoggedAt.TryGetValue(id, out var last) && (now - last).TotalSeconds < 30) return;
+        _slowTickLoggedAt[id] = now;
+        Append(id, $"Tick 回调耗时 {ms:0}ms（>50ms 会让灵动岛掉帧、并可能拖慢全局鼠标钩子）");
     }
 
     public void RaiseSettingsChanged(IReadOnlyList<string> keys)

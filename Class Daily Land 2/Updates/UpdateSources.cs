@@ -49,12 +49,16 @@ public static class UpdateSources
     /// <summary>
     /// 逐个源尝试拉 version.json，返回第一个成功解析的。
     /// 全部失败时 <c>error</c> 给出**每个源各自的失败原因**（排障时用户只知道"Gitee 挂了还是 GitHub 挂了"）。
+    ///
+    /// <para><c>url</c> 是**真正成功**那一条的地址（不含破缓存的 <c>?t=</c>）：
+    /// 调用方要靠它区分"哪一个源供了数据"，再拿另一个源当下载兜底 ——
+    /// 只按偏好顺序取 <c>urls[0]/urls[1]</c> 会在主源失败、备源顶上时把成功的那颗源当成兜底。</para>
     /// </summary>
-    public static async Task<(RemoteVersionFile? File, string Source, string Error)> FetchAsync(
+    public static async Task<(RemoteVersionFile? File, string Source, string Url, string Error)> FetchAsync(
         IReadOnlyList<string> urls, CancellationToken ct = default)
     {
         if (urls is null || urls.Count == 0)
-            return (null, "", "没有配置更新源（version_url 为空）");
+            return (null, "", "", "没有配置更新源（version_url 为空）");
 
         var errors = new List<string>();
 
@@ -150,7 +154,7 @@ public static class UpdateSources
                     continue;
                 }
 
-                return (file, name, "");
+                return (file, name, raw, "");
             }
             catch (TaskCanceledException) when (!ct.IsCancellationRequested)
             {
@@ -160,7 +164,7 @@ public static class UpdateSources
             catch (OperationCanceledException)
             {
                 // 用户/上层取消：静默返回，不弹窗、不当成"更新源故障"
-                if (ct.IsCancellationRequested) return (null, name, "用户取消");
+                if (ct.IsCancellationRequested) return (null, name, "", "用户取消");
                 errors.Add($"{name}：请求已取消");
             }
             catch (HttpRequestException ex)
@@ -173,14 +177,14 @@ public static class UpdateSources
             }
         }
 
-        return (null, "", string.Join("；", errors));
+        return (null, "", "", string.Join("；", errors));
     }
 
     /// <summary>主源失败时用这个拿另一个源的地址，供「立即更新」时补下载兜底地址。</summary>
     public static async Task<(string? DownloadUrl, string Source)> TryGetDownloadUrlAsync(
         string versionJsonUrl, string channel, CancellationToken ct = default)
     {
-        var (file, source, _) = await FetchAsync(new[] { versionJsonUrl }, ct).ConfigureAwait(false);
+        var (file, source, _, _) = await FetchAsync(new[] { versionJsonUrl }, ct).ConfigureAwait(false);
         if (file is null) return (null, source);
 
         var block = string.Equals(channel, "beta", StringComparison.OrdinalIgnoreCase)
@@ -225,7 +229,14 @@ public static class UpdateSources
         }
         catch (DecoderFallbackException)
         {
-            try { return Encoding.GetEncoding("GB18030").GetString(bytes); }
+            // ★ .NET 5+ 里 GB18030 属于非标准编码，必须先注册 CodePages 提供方才取得到
+            //   （与 DisasterSources / WeatherClient 同款；漏了这步 GetEncoding 必抛，
+            //   兜底形同虚设，GBK 版 version.json 会被当成"不是合法 JSON"）。
+            try
+            {
+                Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+                return Encoding.GetEncoding("GB18030").GetString(bytes);
+            }
             catch { return Encoding.UTF8.GetString(bytes); }
         }
     }

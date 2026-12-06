@@ -11,7 +11,9 @@
         ShowInTaskbar="False"
         Focusable="False"
         ResizeMode="NoResize"
-        SnapsToDevicePixels="True">
+        SnapsToDevicePixels="True"
+        UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Display">
 
     <!--
       下拉面板（原生化）：圆角卡片 + 原生 ScrollViewer 承载文字行。

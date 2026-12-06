@@ -1,17 +1,26 @@
 <Window x:Class="ClassDailyLand2.App.Views.HomeworkEditorWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Title="编辑作业"
         Width="820"
         Height="640"
         MinWidth="680"
         MinHeight="520"
         WindowStartupLocation="CenterScreen"
+        WindowStyle="None"
         UseLayoutRounding="True"
         Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
         Foreground="{DynamicResource TextFillColorPrimaryBrush}"
         FontFamily="Microsoft YaHei UI, Segoe UI"
         FontSize="13">
+
+    <shell:WindowChrome.WindowChrome>
+        <!-- 同设置窗：玻璃帧铺满（云母/亚克力透出来），40px 区域由 Chrome 负责拖动 -->
+        <shell:WindowChrome CaptionHeight="40" ResizeBorderThickness="6"
+                            CornerRadius="0" GlassFrameThickness="-1"
+                            UseAeroCaptionButtons="False" />
+    </shell:WindowChrome.WindowChrome>
 
     <Window.Resources>
         <!-- 自绘按钮：不依赖设置中心的控件字典，这个窗口从托盘也能单独打开 -->
@@ -69,9 +78,82 @@
             <Setter Property="CaretBrush" Value="{DynamicResource TextFillColorPrimaryBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource TextFillColorTertiaryBrush}" />
         </Style>
+
+        <!-- 标题栏按钮（自绘，同设置窗的观感；关闭钮悬停红） -->
+        <Style x:Key="CaptionButton" TargetType="Button">
+            <Setter Property="Width" Value="46" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Chrome" Background="{TemplateBinding Background}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Chrome" Property="Opacity" Value="0.7" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="CaptionCloseButton" TargetType="Button">
+            <Setter Property="Width" Value="46" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Chrome" Background="{TemplateBinding Background}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="#C42B1C" />
+                                <Setter Property="Foreground" Value="White" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="#A92A1B" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
 
-    <Grid Margin="24,20,24,18">
+    <DockPanel>
+        <!-- 标题栏：背板生效时透明（云母/亚克力透出来），拖动交给 WindowChrome -->
+        <Grid DockPanel.Dock="Top" Height="40" Background="Transparent">
+            <TextBlock Text="编辑作业" Margin="14,0,0,0"
+                       VerticalAlignment="Center"
+                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top"
+                        shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                <Button Style="{StaticResource CaptionButton}" ToolTip="最小化" Click="Min_Click">
+                    <TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Text="&#xE921;" />
+                </Button>
+                <Button Style="{StaticResource CaptionButton}" ToolTip="最大化 / 还原" Click="MaxToggle_Click">
+                    <TextBlock x:Name="MaxIcon" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                               FontSize="10" Text="&#xE922;" />
+                </Button>
+                <Button Style="{StaticResource CaptionCloseButton}" ToolTip="关闭" Click="TitleClose_Click">
+                    <TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Text="&#xE8BB;" />
+                </Button>
+            </StackPanel>
+        </Grid>
+
+    <Grid Margin="24,6,24,18">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -106,17 +188,19 @@
                        VerticalAlignment="Center"
                        Margin="0,10,10,0" />
             <!--
-              提交时间下拉框：今天有课的节次（以该节**下课**为提交时间）+ 自定义 / 补交 / 不交。
-              选完之后 DueHint 会立刻说明「这条作业会排在哪」，省得用户猜。
+              提交时间输入框：自由填写 —— 10:40 = 今天、2026-11-28 10:40 = 指定日子，
+              认不出时间的整句（"晚自习交"）按文字保存，显示在分组标题的括号里；
+              留空 = 不设。不做拦截、不做节次联动；「添加作业」后这里不清空。
             -->
             <StackPanel Grid.Row="1" Grid.Column="1"
                         Orientation="Horizontal"
                         Margin="0,10,0,0">
-                <ComboBox x:Name="DueBox"
-                          Width="360"
-                          HorizontalAlignment="Left"
-                          ToolTip="选今天某一节的下课时间作为提交时间；也可以自定义，或者选补交 / 不交"
-                          SelectionChanged="Due_SelectionChanged" />
+                <TextBox x:Name="DueInput"
+                         Width="280"
+                         HorizontalAlignment="Left"
+                         Style="{StaticResource EditorInput}"
+                         ToolTip="随便填：10:40（今天）、2026-11-28 10:40，或「晚自习交」这类文字；留空 = 不设提交时间"
+                         TextChanged="Due_TextChanged" />
                 <TextBlock x:Name="DueHint"
                            Margin="10,0,0,0"
                            VerticalAlignment="Center"
@@ -159,13 +243,23 @@
                     Click="CancelEdit_Click" />
         </StackPanel>
 
-        <!-- 分组列表 -->
+        <!-- 分组列表：玻璃卡（同设置窗侧栏那套：落影单独一层 + 半透明底 + 一圈高光边） -->
+        <Border Grid.Row="2"
+                Margin="10,24,10,4"
+                CornerRadius="10"
+                Background="#05000000"
+                IsHitTestVisible="False">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="30" ShadowDepth="8" Direction="270"
+                                  Opacity="0.45" Color="#141414" />
+            </Border.Effect>
+        </Border>
         <Border Grid.Row="2"
                 Margin="0,14,0,0"
-                CornerRadius="8"
+                CornerRadius="10"
                 Padding="14,12"
-                Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
-                BorderBrush="{DynamicResource TextFillColorTertiaryBrush}"
+                Background="{DynamicResource NavGlassBrush}"
+                BorderBrush="{DynamicResource NavGlassRimBrush}"
                 BorderThickness="1">
             <Grid>
                 <ScrollViewer VerticalScrollBarVisibility="Auto"
@@ -212,7 +306,7 @@
                                                                VerticalAlignment="Center"
                                                                TextWrapping="Wrap" />
 
-                                                    <!-- 提交时间/排位提示（没有就自动 0 宽） -->
+                                                    <!-- 提交时间的截止小字（没有就自动 0 宽） -->
                                                     <TextBlock Grid.Column="2"
                                                                Text="{Binding Hint}"
                                                                FontSize="11.5"
@@ -277,4 +371,5 @@
             </StackPanel>
         </Grid>
     </Grid>
+    </DockPanel>
 </Window>

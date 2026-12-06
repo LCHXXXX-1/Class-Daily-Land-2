@@ -74,6 +74,10 @@ public static class HomeworkDueOptions
                 WindowEnd = null,
             });
 
+        // 文字提交时间（编辑作业窗自由填写、没解析成时刻）：原文挂 due_label，回选成一条只读说明
+        if (kind == HomeworkDueKinds.Custom && due is null && !string.IsNullOrWhiteSpace(label))
+            list.Add(new HomeworkDueOption { Text = label, Kind = HomeworkDueKinds.Custom, WindowEnd = null });
+
         list.Add(new HomeworkDueOption { Text = PickerText, Kind = HomeworkDueKinds.Custom, IsPicker = true });
         list.Add(new HomeworkDueOption { Text = "补交（排到最后）", Kind = HomeworkDueKinds.Late });
         list.Add(new HomeworkDueOption { Text = "不交（不设提交时间）", Kind = HomeworkDueKinds.None });
@@ -110,39 +114,24 @@ public static class HomeworkDueOptions
         return null;
     }
 
-    /// <summary>下拉框旁边那句"这条作业会排在哪"。</summary>
+    /// <summary>下拉框旁边那句提示（作业区已取消自动排位，只回显这个时间意味着什么）。</summary>
     public static string HintFor(string kind, DateTime? due, DateTime? dueEnd, DateTime now)
     {
-        var probe = new HomeworkItem
-        {
-            Due = due is null ? "" : HomeworkDue.ToText(due.Value),
-            DueEnd = dueEnd is null ? "" : HomeworkDue.ToText(dueEnd.Value),
-            DueKind = kind,
-        };
-        var slot = HomeworkDue.SlotOf(probe, now);
-
-        if (kind == HomeworkDueKinds.Late) return "补交 · 排在正常作业之后（已过提交时间的更下面）";
-        if (due is null) return "不设提交时间 · 按原顺序";
-        if (slot == HomeworkSlot.Expired) return "已过提交时间 · 会沉到最底下";
-        if (slot == HomeworkSlot.Top) return "正在提交时段内 · 会顶到第一行";
-        return dueEnd is not null
-            ? $"{HomeworkDue.Describe(due.Value, now)} 到点后顶到第一行，下一节上课后沉底"
-            : $"{HomeworkDue.Describe(due.Value, now)} 到点后置顶并提醒";
+        if (kind == HomeworkDueKinds.Late) return "补交 · 仅作标记，不参与排序";
+        if (due is null) return "不设提交时间";
+        return $"{HomeworkDue.Describe(due.Value, now)} 截止";
     }
 
     // ——— 两个弹窗（警告 + 自定义时间）的文字只有这一份 ———
 
     public static bool WarnCustomTime(System.Windows.Window? owner) =>
         Dialogs.HomeworkDueDialogs.Warn(owner, "使用「自定义文本」？",
-            "自定义文本不会跟着课表走，排序可能把它排到作业区最底下：\n" +
-            "· 填的是今天、但时间已经过了 → 排到最底下\n" +
-            "· 填的是以前的日子 → 同样排在最底下\n\n" +
-            "想让它在到点时自动顶到第一行并弹通知，提交时间要晚于现在。",
+            "自定义时间不会跟着课表走：课表里那节课改了时间，这条作业的提交时间也保持不变。\n" +
+            "想让提交时间随课表联动，就选具体的某一节课。",
             "继续");
 
     public static bool WarnLate(System.Windows.Window? owner) =>
         Dialogs.HomeworkDueDialogs.Warn(owner, "选择「补交」？",
-            "补交的作业排在正常作业之后，但仍在「已过提交时间」的作业上面。\n" +
-            "它到点不会顶到第一行，也不会弹提醒。",
+            "补交现在只是一个标记：作业区已取消自动排位，它不会被排到哪里，到点也不会弹提醒。",
             "仍然补交");
 }

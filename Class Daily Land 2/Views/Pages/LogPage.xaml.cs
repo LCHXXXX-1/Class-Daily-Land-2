@@ -40,10 +40,12 @@ public partial class LogPage : UserControl
     void Attach()
     {
         if (_hooked || DataContext is not SettingsViewModel vm) return;
-        _hooked = true;
 
+        // _hooked 必须等拿到 Logger 之后再置位：先置位再 return 会留下"已挂上、其实没订阅"
+        // 的半截状态，之后 Unloaded 里的 Detach 就成了空转，再进页面反而订不上。
         _log = vm.Ctx.Log;
         if (_log is null) return;
+        _hooked = true;
 
         // 先用内存环形缓冲填满（日志页打开前发生的事也看得到）
         _all.Clear();

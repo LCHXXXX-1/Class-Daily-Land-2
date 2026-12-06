@@ -20,6 +20,8 @@ public sealed class UpdateContractTests
     [InlineData("1.1.0-beta.1", 1, 1, 0, true)]
     [InlineData("1.1.0+3f2a1b", 1, 1, 0, false)]
     [InlineData("1.1.0-beta.1+build", 1, 1, 0, true)]
+    [InlineData("1.8.8.1", 1, 8, 8, false)]         // 内部 FileVersion 形态（第 4 段 = Revision）
+    [InlineData("1.8.8.1-beta.2", 1, 8, 8, true)]
     public void SemVer_Parse_Common(string text, int major, int minor, int patch, bool preRelease)
     {
         Assert.True(SemVer.TryParse(text, out var v));
@@ -29,12 +31,37 @@ public sealed class UpdateContractTests
         Assert.Equal(preRelease, v.IsPreRelease);
     }
 
+    [Fact]
+    public void SemVer_Parse_RevisionSegment()
+    {
+        // 4 段必须解析成功且 Revision 参与比较：这正是"本机 1.8.8.1 vs 远端 1.8.8"的判定依据
+        Assert.True(SemVer.TryParse("1.8.8.1", out var v));
+        Assert.Equal(1, v.Revision);
+        Assert.True(SemVer.TryParse("1.8.8", out var b));
+        Assert.Equal(0, b.Revision);
+        Assert.True(b < v);
+        Assert.False(v < b);
+    }
+
+    [Fact]
+    public void SemVer_DefaultValue_IsSafe()
+    {
+        // default(SemVer) 没走构造器：PreRelease 必须兜底为空而不是 NRE
+        var d = default(SemVer);
+        Assert.False(d.IsValid);
+        Assert.Empty(d.PreRelease);
+        Assert.False(d.IsPreRelease);
+        Assert.True(SemVer.TryParse("1.0.0", out var ok));
+        Assert.True(d < ok);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]
     [InlineData("   ")]
     [InlineData("abc")]
-    [InlineData("1.0.0.0")]
+    [InlineData("1.0.0.0.0")]                       // 5 段仍拒绝
+    [InlineData("1.2.3.4.5")]
     [InlineData("1..2")]
     [InlineData("1.0.0-")]
     [InlineData("1.0.0-..")]

@@ -281,6 +281,22 @@ public class ScheduleEngineTests
         Assert.Equal("ongoing", s.Status);
         Assert.Equal(45 * 60, s.RemainSec);    // 到次日 00:40
         Assert.Equal(52 * 60, s.DurationSec);  // 含 2 分钟提前量
+        Assert.False(s.FromPreviousDay);       // 今天开课的实例
+    }
+
+    [Fact]
+    public void CrossMidnightFromYesterday_IsFlagged()
+    {
+        var sf = new ScheduleFile { Active = "夜校" };
+        var t = new Timetable { Periods = { new Period("晚自习", "23:50", "00:40") } };
+        t.SetRow(0, new[] { "数学", "", "", "", "", "", "" });   // 只有周一有课
+        sf.Timetables["夜校"] = t;
+
+        // 周二 00:15：周一 23:50 那节课还没下课
+        var s = Engine(sf.Normalize()).Compute(Monday(23, 55).AddMinutes(20), advanceMinutes: 2);
+        Assert.Equal("ongoing", s.Status);
+        Assert.True(s.FromPreviousDay);
+        Assert.Equal("数学", s.Course);
     }
 
     // ——— 临时调课 ———
@@ -329,13 +345,13 @@ public class ScheduleEngineTests
     }
 
     [Fact]
-    public void Text_UsesSecondsInsideFinalMinute()
+    public void Text_KeepsMinutesInsideFinalMinute()
     {
-        // 本节还剩 5 秒
+        // 本节还剩 5 秒：最后一分钟不再拆成秒，统一显示 1分钟
         var ongoing = Engine(Basic()).Compute(Monday(8, 39, 55), advanceMinutes: 0);
-        Assert.Equal("本节：语文 还剩 5秒", ScheduleText.Core(ongoing));
+        Assert.Equal("本节：语文 还剩 1分钟", ScheduleText.Core(ongoing));
 
-        // 距离下节还有 5 秒
+        // 距离下节还有 5 秒：课前仍按秒走
         var upcoming = Engine(Basic()).Compute(Monday(8, 59, 55), advanceMinutes: 0);
         Assert.Equal("下节 数学 · 5秒后", ScheduleText.Core(upcoming));
     }
@@ -349,10 +365,10 @@ public class ScheduleEngineTests
         Assert.Equal("默认课表", sf.Active);
     }
 
-    // ——— 秒级课表 + 重名课程编号（测试按钮依赖这两条） ———
+    // ——— 秒级课表（测试按钮依赖这条） ———
 
     [Fact]
-    public void DuplicateCourseNames_AreNumberedOnlyWhenRepeated()
+    public void DuplicateCourseNames_KeepRawNames()
     {
         var sf = new ScheduleFile { Active = "测试" };
         var t = new Timetable
@@ -372,8 +388,8 @@ public class ScheduleEngineTests
 
         var courses = Engine(sf).CoursesOfDay(Monday(10, 0, 5)).Select(c => c.Course).ToList();
 
-        // 「自习、自习、数学自习」→ 自习(1)、自习(2)、数学自习（名字不同不加序号）
-        Assert.Equal(new[] { "自习(1)", "自习(2)", "数学自习" }, courses);
+        // 重名课程不再加 (1)(2)，一律原名
+        Assert.Equal(new[] { "自习", "自习", "数学自习" }, courses);
     }
 
     [Fact]
