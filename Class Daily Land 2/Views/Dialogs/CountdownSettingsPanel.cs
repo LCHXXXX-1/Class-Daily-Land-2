@@ -8,12 +8,15 @@ namespace ClassDailyLand2.App.Views.Dialogs;
 
 /// <summary>
 /// 倒计时小部件的设置浮层（画在设置窗口里，不另开窗口）：
-/// 类别（高考 / 中考 / 期末考 / 自定义）、显示名、目标日期与时间。
-/// 高考默认锁在 6 月 7 日 09:00，只有按红色「自定义高考时间」才允许改。
+/// 类别（高考 / 中考 / 期末考 / 自定义）、届别（仅高考）、显示名、目标日期与时间。
+/// 高考默认锁在 6 月 7 日 09:00，选「届别」即自动换算目标年份，只有按红色「自定义高考时间」才允许改具体日期。
 /// </summary>
 public sealed class CountdownSettingsPanel : DialogPanel
 {
     readonly ComboBox _kind;
+    readonly ComboBox _year;
+    readonly StackPanel _yearRow;
+    readonly List<int> _years;
     readonly TextBox _name;
     readonly TextBox _date;
     readonly TextBox _time;
@@ -40,6 +43,15 @@ public sealed class CountdownSettingsPanel : DialogPanel
         _kind = Select(new[] { "高考", "中考", "期末考", "自定义" }, Countdown.Kinds.ToList().IndexOf(kind));
         _kind.Width = 160;
         Add(Row(Label("类别"), _kind));
+
+        // 届别：只对高考有意义（中考 / 期末考的日期本来就允许直接改）。
+        // 列表以当前年份为基准往前往后各扩几年；已存的目标年份如果不在范围内也补进来，避免打开就选不中。
+        _years = Countdown.YearOptions(DateTime.Now).ToList();
+        if (!_years.Contains(target.Year)) { _years.Add(target.Year); _years.Sort(); }
+        _year = Select(_years.Select(y => $"{y} 届").ToList(), _years.IndexOf(target.Year));
+        _year.Width = 120;
+        _yearRow = Row(Label("届别"), _year);
+        Add(_yearRow);
 
         _name = Input(kind == Countdown.Custom ? widget.Text : "", 220);
         _nameRow = Row(Label("名称"), _name);
@@ -74,6 +86,7 @@ public sealed class CountdownSettingsPanel : DialogPanel
         Add(_customize);
 
         _kind.SelectionChanged += (_, _) => OnKindChanged();
+        _year.SelectionChanged += (_, _) => OnYearChanged();
         _date.LostFocus += (_, _) => SyncHint();
         _time.LostFocus += (_, _) => SyncHint();
 
@@ -86,6 +99,11 @@ public sealed class CountdownSettingsPanel : DialogPanel
 
     string CurrentKind => Countdown.Kinds[Math.Clamp(_kind.SelectedIndex, 0, Countdown.Kinds.Count - 1)];
 
+    /// <summary>「届别」下拉当前选中的年份（列表为空时退回今年）。</summary>
+    int SelectedYear => _years.Count == 0
+        ? DateTime.Now.Year
+        : _years[Math.Clamp(_year.SelectedIndex, 0, _years.Count - 1)];
+
     void OnKindChanged()
     {
         if (_loading) return;
@@ -95,12 +113,32 @@ public sealed class CountdownSettingsPanel : DialogPanel
         // 切类别时把日期换成该类别的默认日子（年份沿用当前选的年），自定义类别保留原时刻
         if (kind != Countdown.Custom)
         {
-            var year = ParseDate()?.Year ?? DateTime.Now.Year;
+            // 高考切回来时按「下一场」定届别：今年已过 6/7 就自动落到明年的届
+            var year = kind == Countdown.Gaokao
+                ? Countdown.DefaultTarget(Countdown.Gaokao, DateTime.Now).Year
+                : ParseDate()?.Year ?? DateTime.Now.Year;
             var target = Countdown.TargetOfYear(kind, year);
             _date.Text = target.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             _time.Text = target.ToString("HH:mm", CultureInfo.InvariantCulture);
+            if (kind == Countdown.Gaokao)
+            {
+                var index = _years.IndexOf(year);
+                if (index >= 0) _year.SelectedIndex = index;
+            }
         }
         SyncEditors();
+    }
+
+    /// <summary>改「届别」= 改年份，日期时间跟着 6/7 09:00 自动算，不需要用户再手填。</summary>
+    void OnYearChanged()
+    {
+        if (_loading) return;
+        if (CurrentKind != Countdown.Gaokao || _customGaokao) return;
+
+        var target = Countdown.TargetOfYear(Countdown.Gaokao, SelectedYear);
+        _date.Text = target.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        _time.Text = target.ToString("HH:mm", CultureInfo.InvariantCulture);
+        SyncHint();
     }
 
     void SyncEditors()
@@ -110,6 +148,7 @@ public sealed class CountdownSettingsPanel : DialogPanel
         var locked = kind == Countdown.Gaokao && !_customGaokao;
         _date.IsEnabled = !locked;
         _time.IsEnabled = !locked;
+        _yearRow.Visibility = locked ? Visibility.Visible : Visibility.Collapsed;
         _nameRow.Visibility = kind == Countdown.Custom ? Visibility.Visible : Visibility.Collapsed;
         _customize.Visibility = kind == Countdown.Gaokao ? Visibility.Visible : Visibility.Collapsed;
         _customize.IsEnabled = !_customGaokao;
@@ -121,7 +160,11 @@ public sealed class CountdownSettingsPanel : DialogPanel
     {
         var kind = CurrentKind;
         if (kind == Countdown.Gaokao && !_customGaokao)
-            _hint.Text = "高考按 6 月 7 日 09:00 计算；要改成别的日子，点上面的红色按钮。";
+        {
+            var target = Countdown.TargetOfYear(Countdown.Gaokao, SelectedYear);
+            _hint.Text = $"按「{SelectedYear} 届」计算：{target:yyyy-MM-dd HH:mm} 开考"
+                       + "（高考固定 6 月 7 日 09:00）；要改成别的日子，点上面的红色按钮。";
+        }
         else if (kind == Countdown.Custom)
             _hint.Text = "自定义倒计时：名称随便写（如「月考」「体测」），日期时间自己定。";
         else
@@ -162,8 +205,9 @@ public sealed class CountdownSettingsPanel : DialogPanel
         }
 
         var target = date.Value.Date + time.Value;
+        // 届别说了算：日期框是锁着的，按选中的那一届算 6/7 09:00
         if (kind == Countdown.Gaokao && !_customGaokao)
-            target = Countdown.TargetOfYear(Countdown.Gaokao, date.Value.Year);
+            target = Countdown.TargetOfYear(Countdown.Gaokao, SelectedYear);
 
         var label = (_name.Text ?? "").Trim();
         if (kind == Countdown.Custom && label.Length == 0)

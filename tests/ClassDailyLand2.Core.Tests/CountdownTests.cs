@@ -93,4 +93,33 @@ public sealed class CountdownTests
         var target = Countdown.DefaultTarget(Countdown.Custom, now);
         Assert.Equal(new DateTime(2026, 12, 28, 9, 0, 0), target);
     }
+
+    [Fact]
+    public void YearOptions_CoverNearbyYearsInOrder()
+    {
+        var years = Countdown.YearOptions(new DateTime(2026, 12, 7));
+
+        Assert.Equal(2025, years[0]);          // 往前留一年：刚考完还没删小部件的人
+        Assert.Equal(2034, years[^1]);         // 往后 8 年：够覆盖整个中学阶段
+        Assert.Contains(2026, years);
+        Assert.Equal(years.Count, years.Distinct().Count());
+        Assert.True(years.SequenceEqual(years.OrderBy(y => y)));
+    }
+
+    [Fact]
+    public void TargetOfYear_Gaokao_IsJuneSeventhNine_AndSurvivesRefRoundTrip()
+    {
+        // 设置页的「届别」只改年份，日期永远是 6/7 09:00
+        var target = Countdown.TargetOfYear(Countdown.Gaokao, 2028);
+        Assert.Equal(new DateTime(2028, 6, 7, 9, 0, 0), target);
+
+        var reference = Countdown.MakeRef(Countdown.Gaokao, target);
+        Assert.Equal("gaokao@2028-06-07T09:00", reference);
+
+        // 保存后重新打开设置页：解析回来还是那一届，不能被"下一场"覆盖掉
+        Assert.True(Countdown.TryParseRef(reference, out var kind, out var parsed));
+        Assert.Equal(Countdown.Gaokao, kind);
+        Assert.Equal(2028, parsed.Year);
+        Assert.Equal(target, parsed);
+    }
 }
