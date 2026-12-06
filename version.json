@@ -1,15 +1,11 @@
 {
   "stable": {
-    "version": "1.9.6",
+    "version": "1.9.7",
     "release_date": "2026-12-06",
-    "download_url": "https://gitee.com/lchxxxx/class-daily-land-2/releases/download/Version/Class-Daily-Land-2-1.9.6.zip",
-    "sha256": "64ac1fa189ae157087f9f8b1bb91f79b0970c423767b4d13fd5ce92648aa78e3",
+    "download_url": "https://gitee.com/lchxxxx/class-daily-land-2/releases/download/Version/Class-Daily-Land-2-1.9.7.zip",
+    "sha256": "518c4c8248a956f22606ce84f8f6f0ff4fc7f63e71e6c802398e248fc9ddc255",
     "changelog": [
-      "修复：灾害缓存每 30 秒在界面线程刷盘导致的偶发卡顿",
-      "修复：灵动岛无动画时仍在 60fps 重绘，空闲占用明显下降",
-      "修复：媒体信息改用系统接口，不再依赖 PowerShell",
-      "新增：课程文案与右侧小部件字号可分别调整",
-      "改进：exe 文件属性补全（版本、产品、说明、版权）"
+      "自动打包 1.9.7"
     ],
     "is_mandatory": false
   },
