@@ -8,15 +8,15 @@
 /// </summary>
 public static class VersionInfo
 {
-    public const string Version = "1.9.8";
+    public const string Version = "1.9.9";
 
-    /// <summary>主更新源（version.json）。</summary>
+    /// <summary>主更新源（version.json）：GitHub 的 update 分支，原链接直连。</summary>
     public const string VersionUrl =
-        "https://gitee.com/lchxxxx/class-daily-land-2/raw/update/version.json";
-
-    /// <summary>备用更新源（主源失败时使用）。</summary>
-    public const string VersionUrlFallback =
         "https://raw.githubusercontent.com/LCHXXXX-1/Class-Daily-Land-2/update/version.json";
+
+    /// <summary>备用更新源：走 github.com 的 /raw/ 路径（同一个仓库，换条路试试）。</summary>
+    public const string VersionUrlFallback =
+        "https://github.com/LCHXXXX-1/Class-Daily-Land-2/raw/update/version.json";
 
     // ———————————————————— 插件市场 ————————————————————
     //

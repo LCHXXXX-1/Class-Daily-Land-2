@@ -39,9 +39,9 @@ public sealed class UpdateService
     /// <summary>
     /// 按设置里的「更新源」排出尝试顺序，去重去空。
     /// <list type="bullet">
-    ///   <item><c>auto</c>：Gitee 优先（国内更稳），Gitee 失败/没有就自动换 GitHub</item>
-    ///   <item><c>github</c>：只走 GitHub</item>
-    ///   <item><c>gitee</c>：只走 Gitee（国内网络更稳）</item>
+    ///   <item><c>auto</c>：jsDelivr 镜像优先，失败/没有就换 GitHub raw</item>
+    ///   <item><c>github</c>：只走 GitHub raw</item>
+    ///   <item><c>gitee</c>：历史值，现在同样指向 GitHub（镜像源），保留只为兼容旧配置</item>
     /// </list>
     /// 顺序即优先级：<see cref="UpdateSources.FetchAsync"/> 就是按这个顺序逐个试的。
     /// </summary>
@@ -50,8 +50,10 @@ public sealed class UpdateService
         var preferred = (preference ?? "").Trim().ToLowerInvariant();
         var order = preferred switch
         {
-            "github" => new[] { VersionInfo.VersionUrlFallback },
-            "gitee" => new[] { VersionInfo.VersionUrl },
+            // 更新只走 GitHub 原链接：raw.githubusercontent 优先，失败再试 github.com/raw
+            "github" => new[] { VersionInfo.VersionUrl, VersionInfo.VersionUrlFallback },
+            // gitee：历史值，保留兼容，同样指向 GitHub 原链接
+            "gitee" => new[] { VersionInfo.VersionUrl, VersionInfo.VersionUrlFallback },
             _ => new[] { VersionInfo.VersionUrl, VersionInfo.VersionUrlFallback },
         };
 
