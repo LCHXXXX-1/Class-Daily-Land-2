@@ -1,18 +1,18 @@
 {
   "stable": {
-    "version": "1.9.8",
-    "release_date": "2026-12-06",
-    "download_url": "https://gitee.com/lchxxxx/class-daily-land-2/releases/download/Version/Class-Daily-Land-2-1.9.8.zip",
-    "sha256": "b61292a6790cbd58096a865907bee29e847191ad08e671a86a1f5ac099f00d21",
+    "version": "1.9.10",
+    "release_date": "2026-12-12",
+    "download_url": "https://github.com/LCHXXXX-1/Class-Daily-Land-2/releases/download/v1.9.10/Class-Daily-Land-2-1.9.10.zip",
+    "sha256": "cecd7f0edc5e143486291aa69e2141488c0005e88a7aa677bd2cc025821d186b",
     "changelog": [
-      "自动打包 1.9.8"
+      "自动打包 1.9.10"
     ],
     "is_mandatory": false
   },
   "developer_tool": {
     "version": "1.0.2",
     "release_date": "2026-11-10",
-    "download_url": "https://gitee.com/lchxxxx/class-daily-land-2/releases/download/DeveloperTool/DeveloperTool-1.0.2.zip",
+    "download_url": "https://github.com/LCHXXXX-1/Class-Daily-Land-2/releases/download/DeveloperTool/DeveloperTool-1.0.2.zip",
     "sha256": "0d69b93d44f683641ac4039ea79b01381b1ec9f32ba61bf4f9c04905f3f3d550",
     "changelog": [
       "插件 IDE 初始化版本"
