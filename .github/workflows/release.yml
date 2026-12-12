@@ -2,17 +2,17 @@ name: release
 
 # 由 update 分支上的 release.json 触发：把 "build" 改成 true 提交，就会自动
 #   1. 从 master 取源码，按「主程序源码里的 VersionInfo.cs」读版本号并打包
-#   2. 建/更新 GitHub Release（只作产物备份，不参与更新分发）
-#   3. 上传到 Gitee Release，并把 Gitee update 分支的 version.json 整份重写
-#   4. 把 release.json 的 build 改回 false
+#   2. 注入更新器与卸载器（tools Release 的 package-extras.zip）
+#   3. 发布到 GitHub Release（标记 Latest）
+#   4. 重写 update 分支的 version.json，并把 release.json 的 build 复位
 #
-# 更新分发**只走 Gitee**：客户端读 https://gitee.com/lchxxxx/class-daily-land-2/raw/update/version.json
-# 因此必须配置 secrets.GITEE_TOKEN（仓库 Settings → Secrets and variables → Actions）。
+# ★ 更新链路只走 GitHub：
+#   客户端读 https://raw.githubusercontent.com/LCHXXXX-1/Class-Daily-Land-2/update/version.json
+#   本工作流不推送、不上传 Gitee。
 #
-# ★ 更新源内容不来自 update 分支，也不新增任何文件：
-#     stable         ← 本次构建（版本号读 master 的 Class Daily Land 2/Updates/VersionInfo.cs）
-#     developer_tool ← 本文件下面的常量（插件 IDE 自己的版本，IDE 升级时改这里）
-#   旧 version.json 只用来取一个"更新文件必需的 sha"，内容不参与生成。
+# ★ 更新源内容不来自 update 分支，也不新增文件：
+#    stable         ← 本次构建（版本号读 master 的 Class Daily Land 2/Updates/VersionInfo.cs）
+#    developer_tool ← 下面的常量（插件 IDE 自己的版本，IDE 升级时改这里）
 
 on:
   push:
@@ -30,8 +30,6 @@ concurrency:
 jobs:
   release:
     runs-on: windows-latest
-    env:
-      GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
     steps:
       - name: 取触发文件（update 分支）
         uses: actions/checkout@v4
@@ -49,9 +47,6 @@ jobs:
             Write-Host 'release.json 的 build 不是 true，跳过。'
             "run=false" >> $env:GITHUB_OUTPUT
             exit 0
-          }
-          if (-not $env:GITEE_TOKEN) {
-            throw '缺少 secrets.GITEE_TOKEN：本项目的更新只走 Gitee，请先在仓库 Settings → Secrets → Actions 里配置。'
           }
           "run=true" >> $env:GITHUB_OUTPUT
           $notes = @($json.notes | Where-Object { $_ -and $_.Trim() })
@@ -116,7 +111,7 @@ jobs:
           "sha=$hash" >> $env:GITHUB_OUTPUT
           Write-Host ('包 ' + $zip + ' / ' + $hash)
 
-      - name: 建或更新 GitHub Release（产物备份）
+      - name: 发布 GitHub Release
         if: steps.flag.outputs.run == 'true'
         shell: pwsh
         working-directory: src
@@ -124,6 +119,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = "v${{ steps.ver.outputs.version }}"
+          $title = "Class Daily Land 2 ${{ steps.ver.outputs.version }}"
           $zip = "${{ steps.pack.outputs.zip }}"
           $notesFile = 'release-notes.md'
           if (Test-Path '../trigger/notes.txt') {
@@ -134,95 +130,61 @@ jobs:
 
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
-            Write-Host "Release $tag 已存在，覆盖附件"
-            gh release edit $tag --title "Class Daily Land 2 ${{ steps.ver.outputs.version }}" --latest
+            Write-Host "Release $tag 已存在，改名并覆盖附件"
+            gh release edit $tag --title $title --latest
             gh release upload $tag $zip SHA256SUMS.txt --clobber
           } else {
-            gh release create $tag $zip SHA256SUMS.txt --title "Class Daily Land 2 ${{ steps.ver.outputs.version }}" --notes-file $notesFile --latest
+            gh release create $tag $zip SHA256SUMS.txt --title $title --notes-file $notesFile --latest
           }
           if ($LASTEXITCODE -ne 0) { throw 'gh release 失败' }
 
-      - name: 上传 Gitee 并重写更新源
-        if: steps.flag.outputs.run == 'true'
+      - name: 重写更新源并复位开关
+        if: always() && steps.flag.outputs.run == 'true'
         shell: pwsh
+        working-directory: trigger
         run: |
-          $repo = 'lchxxxx/class-daily-land-2'
-          $api = "https://gitee.com/api/v5/repos/$repo"
-          $token = $env:GITEE_TOKEN
           $version = "${{ steps.ver.outputs.version }}"
           $sha = "${{ steps.pack.outputs.sha }}"
 
-          # 1) 挂附件到 Gitee 的 Release（优先 tag=Version）
-          $releases = Invoke-RestMethod "$api/releases?access_token=$token"
-          $rel = $releases | Where-Object { $_.tag_name -eq 'Version' } | Select-Object -First 1
-          if (-not $rel) { $rel = $releases | Select-Object -First 1 }
-          if (-not $rel) { throw 'Gitee 上没有可用的 Release，请先建一个（tag 建议 Version）' }
+          if ($version -and $sha) {
+            $changelog = @()
+            if (Test-Path 'notes.txt') { $changelog = @(Get-Content 'notes.txt') }
+            if ($changelog.Count -eq 0) { $changelog = @("自动打包 $version") }
 
-          $zipPath = Join-Path 'src' "${{ steps.pack.outputs.zip }}"
-          $form = @{ file = Get-Item $zipPath }
-          $asset = Invoke-RestMethod -Method Post -Form $form -Uri "$api/releases/$($rel.id)/attach_files?access_token=$token"
-          Write-Host ('Gitee 附件：' + $asset.browser_download_url)
-
-          # 2) 整份重写 version.json：版本来自主程序源码，其余来自本次构建
-          $changelog = @()
-          if (Test-Path 'trigger/notes.txt') { $changelog = @(Get-Content 'trigger/notes.txt') }
-          if ($changelog.Count -eq 0) { $changelog = @("自动打包 $version") }
-
-          # 插件 IDE 的版本：主程序不读这一段，IDE 升级时改这里即可
-          $developerTool = [ordered]@{
-            version      = '1.0.2'
-            release_date = '2026-11-10'
-            download_url = 'https://gitee.com/lchxxxx/class-daily-land-2/releases/download/DeveloperTool/DeveloperTool-1.0.2.zip'
-            sha256       = '0d69b93d44f683641ac4039ea79b01381b1ec9f32ba61bf4f9c04905f3f3d550'
-            changelog    = @('插件 IDE 初始化版本')
-            is_mandatory = $false
-          }
-
-          $doc = [ordered]@{
-            stable = [ordered]@{
-              version      = $version
-              release_date = (Get-Date).ToString('yyyy-MM-dd')
-              download_url = $asset.browser_download_url
-              sha256       = $sha
-              changelog    = $changelog
+            # 插件 IDE 的版本：主程序不读这一段，IDE 升级时改这里即可
+            $developerTool = [ordered]@{
+              version      = '1.0.2'
+              release_date = '2026-11-10'
+              download_url = 'https://github.com/LCHXXXX-1/Class-Daily-Land-2/releases/download/DeveloperTool/DeveloperTool-1.0.2.zip'
+              sha256       = '0d69b93d44f683641ac4039ea79b01381b1ec9f32ba61bf4f9c04905f3f3d550'
+              changelog    = @('插件 IDE 初始化版本')
               is_mandatory = $false
             }
-            developer_tool = $developerTool
+
+            $doc = [ordered]@{
+              stable = [ordered]@{
+                version      = $version
+                release_date = (Get-Date).ToString('yyyy-MM-dd')
+                download_url = "https://github.com/${{ github.repository }}/releases/download/v$version/${{ steps.pack.outputs.zip }}"
+                sha256       = $sha
+                changelog    = $changelog
+                is_mandatory = $false
+              }
+              developer_tool = $developerTool
+            }
+            $doc | ConvertTo-Json -Depth 8 | Set-Content version.json -Encoding utf8
+            Write-Host ('更新源已重写为 ' + $version)
           }
 
-          # Gitee 更新文件必须带 sha，所以只取这一个字段；旧文件内容不参与生成
-          $meta = Invoke-RestMethod "$api/contents/version.json?ref=update&access_token=$token"
+          $json = Get-Content release.json -Raw | ConvertFrom-Json
+          if ($json.build -eq $true) {
+            $json.build = $false
+            $json | ConvertTo-Json -Depth 6 | Set-Content release.json -Encoding utf8
+            Write-Host 'build 已复位'
+          }
 
-          $body = @{
-            access_token = $token
-            content      = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($doc | ConvertTo-Json -Depth 8)))
-            sha          = $meta.sha
-            message      = "release: $version 更新源"
-            branch       = 'update'
-          } | ConvertTo-Json
-          Invoke-RestMethod -Method Put -Uri "$api/contents/version.json" -ContentType 'application/json' -Body $body | Out-Null
-          Write-Host ('Gitee 更新源已重写为 ' + $version)
-
-      - name: 开关改回 false
-        if: always() && steps.flag.outputs.run == 'true'
-        shell: pwsh
-        run: |
-          if (-not $env:GITEE_TOKEN) { exit 0 }
-
-          $repo = 'lchxxxx/class-daily-land-2'
-          $api = "https://gitee.com/api/v5/repos/$repo"
-          $token = $env:GITEE_TOKEN
-          $meta = Invoke-RestMethod "$api/contents/release.json?ref=update&access_token=$token"
-          $doc = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($meta.content)) | ConvertFrom-Json
-          if ($doc.build -ne $true) { Write-Host 'build 已是 false'; exit 0 }
-
-          $doc.build = $false
-          $body = @{
-            access_token = $token
-            content      = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($doc | ConvertTo-Json -Depth 6)))
-            sha          = $meta.sha
-            message      = 'chore: 打包结束，build 置回 false'
-            branch       = 'update'
-          } | ConvertTo-Json
-          Invoke-RestMethod -Method Put -Uri "$api/contents/release.json" -ContentType 'application/json' -Body $body | Out-Null
-          Write-Host 'Gitee 上的 build 已复位'
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add version.json release.json
+          git commit -m "release: $version 更新源 [skip ci]"
+          if ($LASTEXITCODE -eq 0) { git push }
