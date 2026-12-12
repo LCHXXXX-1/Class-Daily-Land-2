@@ -42,21 +42,18 @@ public sealed class SettingsManager
         _degraded = readFailed;
         _dirtyKeys.Clear();
 
-        // 一次性迁移：更新源已统一到 GitHub（版本信息只在 GitHub 的 update 分支），
-        // 老配置里的 auto / gitee 都要迁成 github，否则「关于」页显示的源与实际不符。
-        // 插件市场仍走 Gitee，这里只迁历史默认 auto。
+        // 一次性迁移：更新源与插件源都统一到 GitHub，老配置里的 auto / gitee 一律迁成 github。
+        // 保留下来的 gitee 字样只是兼容历史配置文件，程序内不再有任何 Gitee 地址。
         var migratedSource = false;
         foreach (var key in new[] { "update_source", "market_source" })
         {
             if (!raw.TryGetValue(key, out var value)) continue;
             var current = (value as string)?.Trim().ToLowerInvariant();
 
-            var shouldMigrate = key == "update_source"
-                ? current is "auto" or "gitee"       // 更新源 → github
-                : current == "auto";                 // 插件源：只迁历史默认 auto → gitee
+            var shouldMigrate = current is "auto" or "gitee";   // 两个键的判定现在一样
             if (!shouldMigrate) continue;
 
-            raw[key] = key == "update_source" ? "github" : "gitee";
+            raw[key] = "github";
             migratedSource = true;
             Logger.Current?.Info($"[设置] 迁移：{key} 由 {current} 改为 {raw[key]}（默认源切换）");
         }

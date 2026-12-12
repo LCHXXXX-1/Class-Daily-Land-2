@@ -1402,9 +1402,8 @@ public partial class PluginsPage : UserControl, ISettingsPageTabs
 
         var label = value switch
         {
-            "github" => "只走 GitHub",
-            "gitee" => "只走 Gitee",
-            _ => "自动（GitHub 优先，失败换 Gitee）",
+            "github" => "仅直连（raw.githubusercontent）",
+            _ => "自动（raw 优先，失败换 github.com/raw）",
         };
         DialogLauncher.Toast(this, InfoBarSeverity.Information, "已切换更新源", label);
 

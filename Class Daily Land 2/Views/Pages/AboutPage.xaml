@@ -293,12 +293,11 @@
                                VerticalAlignment="Center" Text="" />
                 </StackPanel>
             </fl:SettingRow>
-            <fl:SettingRow Title="更新源" Hint="自动 = 先试 Gitee（国内直连更快），拉不到再换 GitHub">
+            <fl:SettingRow Title="更新源" Hint="两个地址都在 GitHub：自动 = 先 raw.githubusercontent，失败再换 github.com/raw">
                 <fl:SelectorBar x:Name="SourceBar"
                                 SelectedValue="{Binding UpdateSource, Mode=TwoWay}">
                     <fl:SelectorItem Value="auto" Label="自动" />
-                    <fl:SelectorItem Value="github" Label="GitHub" />
-                    <fl:SelectorItem Value="gitee" Label="Gitee" />
+                    <fl:SelectorItem Value="github" Label="仅直连" />
                 </fl:SelectorBar>
             </fl:SettingRow>
         </fl:SettingGroup>

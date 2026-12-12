@@ -267,11 +267,11 @@ public static class ErrorCodes
     };
 
     public static readonly ErrorCode MarketFetchFailed = new("EMK3001", "市场索引拉取失败",
-        "GitHub / Gitee 两个源都没能拿到可用的 index.json，页面会退回缓存。")
+        "GitHub 的两个地址都没能拿到可用的 index.json，页面会退回缓存。")
     {
-        Causes = new[] { "网络不可达/被劫持", "两个源都限流", "返回内容不是合法 JSON" },
+        Causes = new[] { "网络不可达/被劫持", "两个地址都限流", "返回内容不是合法 JSON" },
         Suggestions = new[] { "稍后重试", "切换市场源（设置 → 插件）", "检查代理设置" },
-        Technical = "搜 [市场] 拉取 与 HTTP 状态码；核对 raw.githubusercontent/gitee 的可达性",
+        Technical = "搜 [市场] 拉取 与 HTTP 状态码；核对 raw.githubusercontent.com / github.com 的可达性",
     };
 
     public static readonly ErrorCode MarketPackageFailed = new("EMK3002", "安装包下载或校验失败",
@@ -311,15 +311,15 @@ public static class ErrorCodes
     public static readonly ErrorCode UpdateCheckFailed = new("EUP3001", "检查更新失败",
         "所有更新源都不可达或返回内容不合法。")
     {
-        Causes = new[] { "网络不可达/GitHub 与 Gitee 都超时", "version.json 格式错误" },
+        Causes = new[] { "网络不可达，GitHub 的两个地址都超时", "version.json 格式错误" },
         Suggestions = new[] { "稍后重试", "在设置里切换更新源", "手动下载安装包" },
-        Technical = "搜 [更新] 检查 与两个源的失败原因；核对 version.json 的 schema/version 字段",
+        Technical = "搜 [更新] 检查 与两个地址的失败原因；核对 version.json 的 schema/version 字段",
     };
 
     public static readonly ErrorCode UpdateDownloadFailed = new("EUP3002", "更新包下载失败",
         "所有下载源都失败或长时间无进度。")
     {
-        Causes = new[] { "网络中断", "Gitee 资产限速严重", "代理拦截" },
+        Causes = new[] { "网络中断", "GitHub 资产下载限速", "代理拦截" },
         Suggestions = new[] { "重试（会自动换源）", "手动下载安装包覆盖" },
         Technical = "搜 [下载] 与 换源记录；核对实际速率与停滞检测触发点",
     };

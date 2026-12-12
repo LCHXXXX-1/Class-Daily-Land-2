@@ -16,11 +16,11 @@ public sealed record MarketFetch(
 }
 
 /// <summary>
-/// 索引的取数：双源（Gitee 主 / GitHub 备）+ 破缓存 + 每个源单独计时。
+/// 索引的取数：双地址（raw 主 / github.com 备）+ 破缓存 + 每个地址单独计时。
 ///
 /// <para>与 <c>UpdateSources</c> 同一套思路，但有两处是插件市场特有的：</para>
 /// <list type="bullet">
-///   <item>Gitee 的 <c>/raw/</c> 现在会 302 到签名地址 —— 必须允许重定向；</item>
+///   <item><c>github.com/…/raw/</c> 会 302 到签名地址 —— 必须允许重定向；</item>
 ///   <item>索引里的 <c>path</c> 是相对路径，安装包 URL 由 <see cref="PackageUrls"/> 现拼，
 ///         主备源共用同一条记录，下载失败还能换源重试。</item>
 /// </list>
@@ -42,7 +42,7 @@ public static class MarketClient
         var handler = new HttpClientHandler
         {
             UseProxy = true,                 // 校园网 / 公司网常见
-            AllowAutoRedirect = true,        // ★ Gitee raw 会 302 到 raw.giteeusercontent.com
+            AllowAutoRedirect = true,        // ★ github.com/.../raw/ 会 302 到 raw.githubusercontent.com
             AutomaticDecompression = DecompressionMethods.All,
             MaxAutomaticRedirections = 5,
         };
@@ -190,7 +190,7 @@ public static class MarketClient
         return urls;
     }
 
-    /// <summary>URL 加 <c>?t=&lt;unix&gt;</c>：Gitee 与 GitHub 的 raw 都吃 CDN 缓存。</summary>
+    /// <summary>URL 加 <c>?t=&lt;unix&gt;</c>：GitHub 的 raw 也吃 CDN 缓存。</summary>
     public static string WithCacheBuster(string url)
     {
         if (string.IsNullOrWhiteSpace(url)) return url;
@@ -202,7 +202,7 @@ public static class MarketClient
     public static string SourceName(string url)
     {
         if (string.IsNullOrWhiteSpace(url)) return "未知源";
-        if (url.Contains("gitee.com", StringComparison.OrdinalIgnoreCase)) return "Gitee";
+        if (url.Contains("raw.githubusercontent.com", StringComparison.OrdinalIgnoreCase)) return "GitHub";
         if (url.Contains("github.com", StringComparison.OrdinalIgnoreCase)) return "GitHub";
         if (url.Contains("githubusercontent.com", StringComparison.OrdinalIgnoreCase)) return "GitHub";
         try { return new Uri(url).Host; } catch { return "未知源"; }
