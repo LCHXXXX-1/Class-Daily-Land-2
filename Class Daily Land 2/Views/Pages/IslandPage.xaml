@@ -3,9 +3,8 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:fl="clr-namespace:ClassDailyLand2.App.Controls">
     <StackPanel>
-        <TextBlock Style="{StaticResource PageTitle}" Text="灵动岛" />
-        <TextBlock Style="{StaticResource PageLead}"
-                   Text="屏幕顶部的长条岛：小部件可自由添加，岛的长度随内容自动伸缩" />
+        <fl:PageHeader Title="灵动岛" Lead="屏幕顶部的长条岛：小部件可自由添加，岛的长度随内容自动伸缩"
+                       Icon="{StaticResource Icon.Island}" TileColor="#FF0F6CBD" />
 
         <!-- 超长提醒：小部件加得太多、岛接近屏幕宽度时出现 -->
         <fl:InfoBar x:Name="LengthWarning" Severity="Warning" IsClosable="False"
@@ -49,7 +48,7 @@
                          Note="上方是灵动岛的实时预览：把下方卡片拖到岛上即可添加；把岛上某一段向下拖出岛外即可移除">
 
             <!-- 拖放区：胶囊本体 + 拖拽提示 -->
-            <Border x:Name="DropZone" AllowDrop="True" Margin="14,12,14,4"
+            <Border x:Name="DropZone" AllowDrop="True" Margin="20,12,20,4"
                     DragOver="OnPreviewDragOver" DragLeave="OnPreviewDragLeave" Drop="OnPreviewDrop"
                     Background="#01000000" CornerRadius="12" Padding="10,14" MinHeight="76">
                 <StackPanel>
@@ -69,13 +68,13 @@
             </Border>
 
             <!-- 候选小部件卡片（每张卡里是它自己的实时预览） -->
-            <TextBlock Text="可添加的小部件" Margin="18,6,18,8" Opacity="0.7"
+            <TextBlock Text="可添加的小部件" Margin="20,6,20,8" Opacity="0.7"
                        FontSize="{DynamicResource FontSizeCaption}" />
 
-            <WrapPanel x:Name="PalettePanel" Margin="18,0,18,10" />
+            <WrapPanel x:Name="PalettePanel" Margin="20,0,20,10" />
 
             <!-- 自定义文本输入（点「自定义文本」卡片后展开） -->
-            <StackPanel x:Name="CustomTextPanel" Visibility="Collapsed" Margin="18,0,18,12">
+            <StackPanel x:Name="CustomTextPanel" Visibility="Collapsed" Margin="20,0,20,12">
                 <TextBox x:Name="CustomTextBox" MaxLength="60" Style="{StaticResource SearchTextBox}"
                          ToolTip="输入要显示在岛上的文本（60 字以内）" />
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
@@ -100,12 +99,12 @@
                               Value="{Binding IslandWidgetFont, Mode=TwoWay}" Label="小部件字号" />
             </fl:SettingRow>
 
-            <TextBlock Text="已在岛上" Margin="18,8,18,4" Opacity="0.7"
+            <TextBlock Text="已在岛上" Margin="20,8,20,4" Opacity="0.7"
                        FontSize="{DynamicResource FontSizeCaption}" />
             <StackPanel x:Name="WidgetList" Margin="12,0,12,0" />
             <TextBlock x:Name="WidgetEmptyHint" Text="尚未添加小部件：把上方卡片拖到岛上即可"
-                       Margin="18,6,18,8" FontSize="{DynamicResource FontSizeCaption}" Opacity="0.6" />
-            <StackPanel Orientation="Horizontal" Margin="18,0,18,12">
+                       Margin="20,6,20,8" FontSize="{DynamicResource FontSizeCaption}" Opacity="0.6" />
+            <StackPanel Orientation="Horizontal" Margin="20,0,20,12">
                 <Button x:Name="ClearAllButton" Content="清空全部" Click="OnClearAll"
                         Style="{StaticResource SubtleButton}" Padding="12,4,12,5" />
             </StackPanel>

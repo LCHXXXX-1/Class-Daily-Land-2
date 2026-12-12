@@ -3,9 +3,8 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:fl="clr-namespace:ClassDailyLand2.App.Controls">
     <StackPanel>
-        <TextBlock Style="{StaticResource PageTitle}" Text="灾害预警" />
-        <TextBlock Style="{StaticResource PageLead}"
-                   Text="地震预警倒计时与气象灾害提醒；地震发生时，灵动岛会切换为红色倒计时条" />
+        <fl:PageHeader Title="灾害预警" Lead="地震预警倒计时与气象灾害提醒；地震发生时，灵动岛会切换为红色倒计时条"
+                       Icon="{StaticResource Icon.Shield}" TileColor="#FFC42B1C" />
 
         <fl:SettingGroup Title="总开关" Icon="{StaticResource Icon.Shield}" TileColor="#FFC42B1C">
             <fl:SettingRow Title="启用灾害预警" Hint="关闭后不再请求任何数据源">
@@ -128,12 +127,12 @@
         </fl:SettingGroup>
 
         <fl:SettingGroup Title="演练与状态" Icon="{StaticResource Icon.Sync}" TileColor="#FF8661C5">
-            <TextBlock x:Name="StatusText" Margin="18,12,18,4" TextWrapping="Wrap"
+            <TextBlock x:Name="StatusText" Margin="20,12,20,4" TextWrapping="Wrap"
                        FontFamily="{DynamicResource FontFamilyMono}"
                        FontSize="{DynamicResource FontSizeCaption}"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                        Text="正在检测…" />
-            <StackPanel Orientation="Horizontal" Margin="18,4,18,14">
+            <StackPanel Orientation="Horizontal" Margin="20,4,20,14">
                 <Button x:Name="DrillButton" Content="模拟一次地震预警"
                         Style="{StaticResource AccentButton}" Padding="12,4,12,5" />
                 <Button x:Name="DrillWeatherButton" Content="模拟一次气象预警"

@@ -44,7 +44,7 @@ public sealed class AppSettings
 
         // —— 更新（关于页）——
         new("update_channel", ValueKind.Str, "stable"),               // stable / beta
-        new("update_source", ValueKind.Str, "gitee"),                  // gitee / github / auto（GitHub 优先→Gitee）；默认 gitee（国内更新走 Gitee 更稳）
+        new("update_source", ValueKind.Str, "github"),                  // github / auto（都指向 GitHub 更新源；gitee 仅为兼容旧配置保留）
 
         // —— 插件市场（插件页）——
         new("market_source", ValueKind.Str, "gitee"),                  // github / gitee / auto（GitHub 优先→Gitee）；默认 gitee（国内走 Gitee 更稳）

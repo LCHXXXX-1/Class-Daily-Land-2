@@ -3,9 +3,8 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:fl="clr-namespace:ClassDailyLand2.App.Controls">
     <StackPanel>
-        <TextBlock Style="{StaticResource PageTitle}" Text="插件" />
-        <TextBlock Style="{StaticResource PageLead}"
-                   Text="插件可以向灵动岛小部件、下拉面板和「班级日常」主窗提供内容。此处可管理已安装的插件，也可从插件市场一键安装。" />
+        <fl:PageHeader Title="插件" Lead="插件可以向灵动岛小部件、下拉面板和「班级日常」主窗提供内容。此处可管理已安装的插件，也可从插件市场一键安装。"
+                       Icon="{StaticResource Icon.Puzzle}" TileColor="#FF8764B8" />
 
         <!--
           两段：已安装 / 插件市场。选择器已经搬到设置窗口顶部的子页面胶囊里，

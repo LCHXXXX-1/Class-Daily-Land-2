@@ -3,9 +3,8 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:fl="clr-namespace:ClassDailyLand2.App.Controls">
     <StackPanel>
-        <TextBlock Style="{StaticResource PageTitle}" Text="日志" />
-        <TextBlock Style="{StaticResource PageLead}"
-                   Text="记录应用运行的全部细节：文件读写、课表计算、设置变更、插件生命周期与内置集成，并同步写入 app.log。" />
+        <fl:PageHeader Title="日志" Lead="记录应用运行的全部细节：文件读写、课表计算、设置变更、插件生命周期与内置集成，并同步写入 app.log。"
+                       Icon="{StaticResource Icon.Book}" TileColor="#FF5D5D5D" />
 
         <fl:SettingGroup Title="筛选与操作" Icon="{StaticResource Icon.Tune}">
             <fl:SettingRow Title="级别过滤" Hint="TRACE 为最详细级别：每次文件读写与课表计算均记录于该级别">

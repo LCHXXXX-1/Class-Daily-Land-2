@@ -20,6 +20,8 @@
                 <ResourceDictionary Source="pack://application:,,,/Themes/Controls.xaml" />
                 <ResourceDictionary Source="pack://application:,,,/Themes/Controls.Sections.xaml" />
                 <ResourceDictionary Source="pack://application:,,,/Themes/DialogStyles.xaml" />
+                <!-- 触摸大屏设计系统（全新控件库，供重写后的各界面使用） -->
+                <ResourceDictionary Source="pack://application:,,,/Theme/Touch/TouchStyles.xaml" />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </Application.Resources>

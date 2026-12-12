@@ -55,17 +55,17 @@
     <!-- ===== 文字 -->
     <Style x:Key="PageTitle" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{DynamicResource FontFamilyDisplay}" />
-        <Setter Property="FontSize" Value="{DynamicResource FontSizeTitle}" />
-        <Setter Property="LineHeight" Value="{DynamicResource LineHeightTitle}" />
+        <Setter Property="FontSize" Value="30" />
+        <Setter Property="LineHeight" Value="38" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
-        <Setter Property="Margin" Value="0,8,0,6" />
+        <Setter Property="Margin" Value="0,4,0,2" />
     </Style>
 
     <Style x:Key="PageLead" TargetType="TextBlock">
         <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}" />
         <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
-        <Setter Property="Margin" Value="0,0,0,28" />
+        <Setter Property="Margin" Value="0,6,0,30" />
         <Setter Property="TextWrapping" Value="Wrap" />
     </Style>
 
@@ -394,17 +394,18 @@
     </Style>
 
     <!--
-      侧栏「查找设置」：一条圆角长条（半胶囊），半透明玻璃底 + 细描边，没有下划线。
+      侧栏「查找设置」：一条圆角长条（半胶囊）。静置就有一层很淡的底，
+      读得出"这是个输入框"；聚焦时描边变强调色、底提亮一档。
       和导航玻璃卡用同一套画刷 —— 视觉上是叠在一起的两层玻璃。
     -->
     <Style x:Key="NavSearchStrip" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
-        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
         <Setter Property="BorderBrush" Value="Transparent" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="TextBox">
-                    <Border x:Name="Bd" CornerRadius="16"
+                    <Border x:Name="Bd" CornerRadius="14"
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}">
@@ -413,7 +414,7 @@
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <fl:Icon Grid.Column="0" Size="15" Margin="12,0,0,0"
+                            <fl:Icon x:Name="SearchIcon" Grid.Column="0" Size="15" Margin="12,0,0,0"
                                      VerticalAlignment="Center"
                                      Data="{StaticResource Icon.Search}"
                                      Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
@@ -437,6 +438,8 @@
                         </Trigger>
                         <Trigger Property="IsKeyboardFocusWithin" Value="True">
                             <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ControlFillColorDefaultBrush}" />
+                            <Setter TargetName="SearchIcon" Property="Foreground" Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

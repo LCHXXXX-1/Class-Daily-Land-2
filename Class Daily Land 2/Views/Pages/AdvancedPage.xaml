@@ -3,8 +3,8 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:fl="clr-namespace:ClassDailyLand2.App.Controls">
     <StackPanel>
-        <TextBlock Style="{StaticResource PageTitle}" Text="高级" />
-        <TextBlock Style="{StaticResource PageLead}" Text="本地插件与日常维护" />
+        <fl:PageHeader Title="高级" Lead="本地插件与日常维护"
+                       Icon="{StaticResource Icon.Tune}" TileColor="#FF8661C5" />
 
         <fl:SettingGroup Title="本地插件" Icon="{StaticResource Icon.Puzzle}" TileColor="#FF0F6CBD"
                          Note="程序启动时将自动加载以下插件">

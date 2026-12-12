@@ -1853,6 +1853,17 @@ public partial class AboutPage : UserControl
         catch { /* 打不开链接不影响功能 */ }
     }
 
+    /// <summary>当前版本更新日志：去 GitHub Releases 看各版本改动（打不开也不影响任何功能）。</summary>
+    void OnOpenChangelogClick(object sender, RoutedEventArgs e)
+    {
+        const string url = "https://github.com/LCHXXXX-1/Class-Daily-Land-2/releases";
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch { /* 打不开链接不影响功能 */ }
+    }
+
     /// <summary>
     /// 打开开发者选项前先确认一次。
     ///
@@ -2040,7 +2051,7 @@ public partial class AboutPage : UserControl
         // 有新版本才亮出「立即更新」；同时把检查按钮降级成次要样式，突出主操作
         var hasUpdate = status.App is not null;
         UpdateInstallButton.Visibility = hasUpdate ? Visibility.Visible : Visibility.Collapsed;
-        CheckUpdateButton.Style = (Style)FindResource(hasUpdate ? "SubtleButton" : "AccentButton");
+        CheckUpdateButton.Style = (Style)FindResource(hasUpdate ? "AboutPillSubtle" : "AboutPillAccent");
 
         if (status.Stage is UpdateStage.Idle or UpdateStage.Checking)
         {
