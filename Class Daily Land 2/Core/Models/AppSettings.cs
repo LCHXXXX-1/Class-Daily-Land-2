@@ -44,10 +44,10 @@ public sealed class AppSettings
 
         // —— 更新（关于页）——
         new("update_channel", ValueKind.Str, "stable"),               // stable / beta
-        new("update_source", ValueKind.Str, "github"),                  // github / auto（都指向 GitHub 更新源；gitee 仅为兼容旧配置保留）
+        new("update_source", ValueKind.Str, "github"),                  // github / auto（两个地址都在 GitHub 上）
 
         // —— 插件市场（插件页）——
-        new("market_source", ValueKind.Str, "gitee"),                  // github / gitee / auto（GitHub 优先→Gitee）；默认 gitee（国内走 Gitee 更稳）
+        new("market_source", ValueKind.Str, "github"),                  // github / auto（两个地址都在 GitHub 上）
 
         // —— 日志与诊断 ——
         new("log_max_lines", ValueKind.Int, 2000, 500, 3000),         // 内存里保留的日志行数（500~3000）

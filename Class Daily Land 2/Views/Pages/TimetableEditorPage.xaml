@@ -15,18 +15,20 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <TextBlock Grid.Row="0" Style="{StaticResource PageTitle}" Text="课表编辑" />
+        <fl:PageHeader Grid.Row="0" Title="课表编辑" Lead="双击单元格修改课程，时间通过下拉框选择"
+                       Icon="{StaticResource Icon.Calendar}" TileColor="#FF107C10" />
 
         <TextBlock Grid.Row="1"
                    x:Name="SubtitleText"
-                   Style="{StaticResource PageLead}"
+                   Style="{StaticResource CaptionText}"
+                   Margin="2,-18,0,0"
                    Text="课表：— · 双击单元格可修改课程，时间通过下拉框选择" />
 
         <!-- 周末作息开关：打开后下方才会出现周末课表 -->
         <Border Grid.Row="2"
                 Margin="0,12,0,0"
                 Padding="14,10"
-                CornerRadius="8"
+                CornerRadius="{DynamicResource CardCornerRadius}"
                 BorderThickness="1"
                 BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
                 Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
@@ -57,7 +59,7 @@
         <!-- 平日课表：周一到周五 -->
         <Border Grid.Row="3"
                 Margin="0,12,0,0"
-                CornerRadius="8"
+                CornerRadius="{DynamicResource CardCornerRadius}"
                 BorderThickness="1"
                 BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
                 Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
@@ -174,7 +176,7 @@
                 x:Name="WeekendHost"
                 Margin="0,12,0,0"
                 Padding="14,12"
-                CornerRadius="8"
+                CornerRadius="{DynamicResource CardCornerRadius}"
                 BorderThickness="1"
                 BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
                 Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
@@ -270,7 +272,7 @@
         <Border Grid.Row="5"
                 Margin="0,12,0,0"
                 Padding="14,12"
-                CornerRadius="8"
+                CornerRadius="{DynamicResource CardCornerRadius}"
                 BorderThickness="1"
                 BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
                 Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">

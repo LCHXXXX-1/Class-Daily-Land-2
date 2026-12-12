@@ -3,9 +3,8 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:fl="clr-namespace:ClassDailyLand2.App.Controls">
     <StackPanel>
-        <TextBlock Style="{StaticResource PageTitle}" Text="天气" />
-        <TextBlock Style="{StaticResource PageLead}"
-                   Text="实时天气与天气动画：自动定位当前位置，并在灵动岛或作业窗口显示当前天气" />
+        <fl:PageHeader Title="天气" Lead="实时天气与天气动画：自动定位当前位置，并在灵动岛或作业窗口显示当前天气"
+                       Icon="{StaticResource Icon.Calendar}" TileColor="#FF107C10" />
 
         <fl:SettingGroup Title="总开关" Icon="{StaticResource Icon.Shield}" TileColor="#FF0F6CBD"
                          Note="灾害预警接管灵动岛期间，天气自动移至作业窗口显示；预警结束后恢复">
@@ -47,12 +46,12 @@
               普通用户不会知道自家小区是多少度、多少分，空着两个框只会让人卡住不选。
               定位口径统一成「省 / 市 / 区县」三级下拉，坐标一律由下面这张行政区划表查出来。
             -->
-            <TextBlock x:Name="StatusText" Margin="18,12,18,4" TextWrapping="Wrap"
+            <TextBlock x:Name="StatusText" Margin="20,12,20,4" TextWrapping="Wrap"
                        FontFamily="{DynamicResource FontFamilyMono}"
                        FontSize="{DynamicResource FontSizeCaption}"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                        Text="正在检测…" />
-            <StackPanel Orientation="Horizontal" Margin="18,4,18,14">
+            <StackPanel Orientation="Horizontal" Margin="20,4,20,14">
                 <Button Content="重新定位" Click="OnRelocate"
                         Style="{StaticResource AccentButton}" Padding="12,4,12,5" />
                 <Button Content="立即刷新天气" Click="OnRefresh"
@@ -68,7 +67,7 @@
         </fl:SettingGroup>
 
         <fl:SettingGroup Title="动画预览" Icon="{StaticResource Icon.Island}" TileColor="#FFC42B1C">
-            <WrapPanel x:Name="PreviewPanel" Margin="18,8,18,18" />
+            <WrapPanel x:Name="PreviewPanel" Margin="20,8,20,18" />
         </fl:SettingGroup>
     </StackPanel>
 </UserControl>

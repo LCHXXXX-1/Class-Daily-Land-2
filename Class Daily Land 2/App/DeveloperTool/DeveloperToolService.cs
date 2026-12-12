@@ -22,9 +22,9 @@ public readonly record struct SetupDownloadProgress(double Percent, long Receive
 /// </summary>
 public static class DeveloperToolService
 {
-    /// <summary>在线安装器下载地址（Gitee release 的 install 资产）。发版换文件只改这一处。</summary>
+    /// <summary>在线安装器下载地址（GitHub release 的 install 资产）。发版换文件只改这一处。</summary>
     public const string SetupUrl =
-        "https://gitee.com/lchxxxx/class-daily-land-2/releases/download/install/DeveloperTool_Setup_Online.exe";
+        "https://github.com/LCHXXXX-1/Class-Daily-Land-2/releases/download/install/DeveloperTool_Setup_Online.exe";
 
     /// <summary>下载到临时目录后的文件名（与安装器自身产物同名，用户一眼认出来）。</summary>
     public const string SetupFileName = "DeveloperTool_Setup_Online.exe";
@@ -88,7 +88,7 @@ public static class DeveloperToolService
     /// 把在线安装器下载到 <c>%TEMP%\DeveloperTool_Setup_Online.exe</c> 并返回该路径。
     ///
     /// 口径与在线安装器自己的 DownloadService 一致：15 秒管「等响应头」和「多久没收到下一块数据」，
-    /// 不是总耗时；Gitee release 会 302 跳到 CDN，必须 AllowAutoRedirect；
+    /// 不是总耗时；GitHub release 会 302 跳到对象存储，必须 AllowAutoRedirect；
     /// 先落 .part 再改名，取消 / 失败都清掉半截文件，绝不留下一个「看起来完整」的 exe。
     /// </summary>
     public static async Task<string> DownloadSetupAsync(
@@ -171,7 +171,7 @@ public static class DeveloperToolService
         var handler = new HttpClientHandler
         {
             UseProxy = true,                                  // 走系统代理（校园网常见）
-            AllowAutoRedirect = true,                         // Gitee release 302 跳到 CDN
+            AllowAutoRedirect = true,                         // GitHub release 302 跳到对象存储
             AutomaticDecompression = DecompressionMethods.All,
         };
 

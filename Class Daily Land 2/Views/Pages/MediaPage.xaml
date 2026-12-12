@@ -3,9 +3,8 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:fl="clr-namespace:ClassDailyLand2.App.Controls">
     <StackPanel>
-        <TextBlock Style="{StaticResource PageTitle}" Text="媒体" />
-        <TextBlock Style="{StaticResource PageLead}"
-                   Text="将正在播放的音乐显示在灵动岛上（通过 Windows 媒体控制接口获取，无需安装额外驱动）" />
+        <fl:PageHeader Title="媒体" Lead="将正在播放的音乐显示在灵动岛上（通过 Windows 媒体控制接口获取，无需安装额外驱动）"
+                       Icon="{StaticResource Icon.Capsule}" TileColor="#FF038387" />
 
         <fl:InfoBar x:Name="UnavailableNotice" Severity="Warning" Title="媒体桥不可用"
                     Message="当前系统不提供媒体会话接口（需要 Windows 10 1809 或更高版本），媒体片段无法工作。"
@@ -35,13 +34,13 @@
 
         <fl:SettingGroup Title="状态" Icon="{StaticResource Icon.Tune}" TileColor="#FF8661C5"
                          Note="上课期间会自动停止后台轮询，下课后自动恢复">
-            <StackPanel Orientation="Horizontal" Margin="18,12,18,0">
+            <StackPanel Orientation="Horizontal" Margin="20,12,20,0">
                 <Button x:Name="InjectButton" Content="注入测试媒体"
                         Style="{StaticResource SubtleButton}" Padding="12,4,12,5" />
                 <Button x:Name="ClearInjectButton" Content="清除测试"
                         Style="{StaticResource SubtleButton}" Padding="12,4,12,5" Margin="8,0,0,0" />
             </StackPanel>
-            <TextBlock x:Name="StatusText" Margin="18,12" TextWrapping="Wrap"
+            <TextBlock x:Name="StatusText" Margin="20,12" TextWrapping="Wrap"
                        FontSize="{DynamicResource FontSizeCaption}"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                        Text="正在检测…" />

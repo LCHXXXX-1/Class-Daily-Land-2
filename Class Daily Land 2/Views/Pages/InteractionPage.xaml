@@ -1,25 +1,25 @@
 <UserControl x:Class="ClassDailyLand2.App.Views.Pages.InteractionPage"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:fl="clr-namespace:ClassDailyLand2.App.Controls">
+             xmlns:t="clr-namespace:ClassDailyLand2.App.Controls.Touch">
     <StackPanel>
-        <TextBlock Style="{StaticResource PageTitle}" Text="交互" />
-        <TextBlock Style="{StaticResource PageLead}" Text="动画与反馈" />
+        <t:TouchPageHeader Title="交互" Lead="动画与反馈"
+                           Icon="{StaticResource Icon.Tune}" TileColor="#FFB18CFF" />
 
-        <fl:SettingGroup Title="淡入淡出" Icon="{StaticResource Icon.Capsule}" TileColor="#FF8661C5">
-            <fl:SettingRow Title="窗口打开时渐显">
-                <fl:FluentToggle IsChecked="{Binding FadeAnimation, Mode=TwoWay}" Label="窗口打开时渐显" />
-            </fl:SettingRow>
-            <fl:SettingRow Title="面板展开时渐显">
-                <fl:FluentToggle IsChecked="{Binding AnimFadePanel, Mode=TwoWay}" Label="面板展开时渐显" />
-            </fl:SettingRow>
-            <fl:SettingRow Title="文字变化时渐显">
-                <fl:FluentToggle IsChecked="{Binding AnimFadeText, Mode=TwoWay}" Label="文字变化时渐显" />
-            </fl:SettingRow>
-            <fl:SettingRow Title="动画时长" Hint="几何形状与文字切换的动画时长">
-                <fl:NumberBox Minimum="0" Maximum="2000" Step="10" Suffix=" ms"
-                              Value="{Binding AnimationDurationMs, Mode=TwoWay}" Label="动画时长" />
-            </fl:SettingRow>
-        </fl:SettingGroup>
+        <t:TouchSection Title="淡入淡出" Icon="{StaticResource Icon.Capsule}" TileColor="#FFB18CFF">
+            <t:TouchRow Title="窗口打开时渐显">
+                <t:TouchToggle IsChecked="{Binding FadeAnimation, Mode=TwoWay}" Label="窗口打开时渐显" />
+            </t:TouchRow>
+            <t:TouchRow Title="面板展开时渐显">
+                <t:TouchToggle IsChecked="{Binding AnimFadePanel, Mode=TwoWay}" Label="面板展开时渐显" />
+            </t:TouchRow>
+            <t:TouchRow Title="文字变化时渐显">
+                <t:TouchToggle IsChecked="{Binding AnimFadeText, Mode=TwoWay}" Label="文字变化时渐显" />
+            </t:TouchRow>
+            <t:TouchRow Title="动画时长" Hint="几何形状与文字切换的动画时长">
+                <t:TouchStepper Minimum="0" Maximum="2000" Step="10" Suffix=" ms"
+                                Value="{Binding AnimationDurationMs, Mode=TwoWay}" Label="动画时长" />
+            </t:TouchRow>
+        </t:TouchSection>
     </StackPanel>
 </UserControl>

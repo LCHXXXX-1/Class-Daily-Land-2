@@ -14,7 +14,7 @@ public sealed class MarketCacheFile
 /// <summary>
 /// 索引缓存。两个作用：
 /// <list type="number">
-///   <item>半天内重复打开插件页不再发请求（Gitee raw 再快也有 CDN 抖动）；</item>
+///   <item>半天内重复打开插件页不再发请求（raw 再快也有 CDN 抖动）；</item>
 ///   <item>断网时还能把上次的市场列出来，并明确标注「数据来自 X 小时前」——
 ///         空列表 + 报错是最没用的失败态。</item>
 /// </list>

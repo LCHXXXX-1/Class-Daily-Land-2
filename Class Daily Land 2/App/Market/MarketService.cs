@@ -80,29 +80,28 @@ public sealed class MarketService
     public string CachePath { get; }
 
     /// <summary>
-    /// 索引地址，按「插件市场更新源」设置排序：auto = GitHub 优先、失败自动换 Gitee；
-    /// github / gitee = 只走单源。每次取都重算，改完设置立刻生效。
+    /// 索引地址，按「插件市场更新源」设置排序：auto = raw 优先、失败自动换 github.com/raw；
+    /// github = 只走 raw。两个地址都在 GitHub，gitee 是历史值，同样按 GitHub 处理。
+    /// 每次取都重算，改完设置立刻生效。
     /// </summary>
     public IReadOnlyList<string> IndexUrls =>
-        BuildUrls(VersionInfo.MarketIndexUrlFallback, VersionInfo.MarketIndexUrl);
+        BuildUrls(VersionInfo.MarketIndexUrl, VersionInfo.MarketIndexUrlFallback);
 
     /// <summary>安装包的拼接根，与 <see cref="IndexUrls"/> 一一对应（顺序必须一致）。</summary>
     public IReadOnlyList<string> RawRoots =>
-        BuildUrls(VersionInfo.MarketRawRootFallback, VersionInfo.MarketRawRoot);
+        BuildUrls(VersionInfo.MarketRawRoot, VersionInfo.MarketRawRootFallback);
 
     /// <summary>
-    /// 把「GitHub / Gitee 两个地址」按设置排成有序列表。
-    /// 两个参数的顺序固定为 (github, gitee) —— 与 <see cref="VersionInfo"/> 里谁叫主源谁叫备源无关，
-    /// 免得读代码的人被 "Fallback" 这个词绕进去。
+    /// 把「GitHub 的两个地址」按设置排成有序列表。
+    /// 参数顺序固定为 (raw 主源, github.com 备源)，与设置页的选项一一对应。
     /// </summary>
-    IReadOnlyList<string> BuildUrls(string github, string gitee)
+    IReadOnlyList<string> BuildUrls(string primary, string fallback)
     {
         var preference = (_settings.Str("market_source") ?? "").Trim().ToLowerInvariant();
         var order = preference switch
         {
-            "github" => new[] { github },
-            "gitee" => new[] { gitee },
-            _ => new[] { github, gitee },
+            "github" => new[] { primary },
+            _ => new[] { primary, fallback },
         };
 
         return order

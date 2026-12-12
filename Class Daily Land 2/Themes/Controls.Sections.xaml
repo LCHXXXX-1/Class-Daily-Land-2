@@ -4,10 +4,10 @@
     xmlns:fl="clr-namespace:ClassDailyLand2.App.Controls">
 
     <!-- ======================================================================
-         Controls.Sections.xaml —— 版式组件（WinUI 3 / Win11「设置」观感）
-         - 卡片：8 圆角、1px 细边、顶边内高光，无大阴影
-         - 分区头：纯文字（semibold body），无彩色磁贴
-         - 行：20px 横向内边距、行间 1px 发丝线（首行不画）
+         Controls.Sections.xaml —— 版式组件（「浮岛玻璃」设计语言）
+         - 卡片：12 圆角、1px 细边、顶边内高光（亚克力下由外壳撤掉），无大阴影
+         - 分区头：彩色图标章（页面传的 Icon / TileColor）+ SemiBold 标题 + 脚注
+         - 行：20px 横向内边距、分隔线收进卡片内缘（左右各缩 20）、首行不画
          - 行分隔线索引说明（沿用旧版）：SettingRow / LinkRow 是 ItemsControl 的
            直接子项且自身是 UIElement，AlternationIndex 落在行控件本身，
            模板里要用 TemplatedParent 读取；不要改成 AncestorType ContentPresenter。
@@ -21,8 +21,8 @@
                 <ControlTemplate TargetType="{x:Type fl:SettingRow}">
                     <Grid>
                         <Border x:Name="Root" Background="Transparent" />
-                        <!-- 行间分隔线：首行不画（索引见文件头说明） -->
-                        <Border Height="1" VerticalAlignment="Top" IsHitTestVisible="False"
+                        <!-- 行间分隔线：收进内缘、首行不画（索引见文件头说明） -->
+                        <Border Height="1" VerticalAlignment="Top" Margin="20,0" IsHitTestVisible="False"
                                 Background="{DynamicResource DividerStrokeColorDefaultBrush}"
                                 Visibility="{Binding Path=(ItemsControl.AlternationIndex), RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource NotFirstRow}, FallbackValue=Collapsed}" />
                         <Border Padding="{DynamicResource RowPadding}">
@@ -56,7 +56,7 @@
         </Setter>
     </Style>
 
-    <!-- ===== 链接行（Win11「设置」主页卡行：单色图标磁贴 + 标题/说明 + chevron） -->
+    <!-- ===== 链接行（彩色图标磁贴 + 标题/说明 + chevron，整行可点） -->
     <Style TargetType="{x:Type fl:LinkRow}">
         <Setter Property="FocusVisualStyle" Value="{StaticResource FluentFocusVisual}" />
         <Setter Property="MinHeight" Value="{DynamicResource RowMinHeight}" />
@@ -66,28 +66,29 @@
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type fl:LinkRow}">
                     <Grid>
-                        <!-- 悬停底色：圆角与卡片内缘一致，左右各缩 6px（WinUI 3 卡片行的"内浮"观感） -->
+                        <!-- 悬停底色：圆角与卡片内缘一致，左右各缩 6px（行内浮起观感） -->
                         <Border x:Name="Root" Background="Transparent" Margin="6,0"
                                 CornerRadius="{DynamicResource ControlCornerRadius}" />
                         <!-- 分隔线索引同样从 TemplatedParent（LinkRow 自己）读 -->
-                        <Border Height="1" VerticalAlignment="Top" IsHitTestVisible="False"
+                        <Border Height="1" VerticalAlignment="Top" Margin="20,0" IsHitTestVisible="False"
                                 Background="{DynamicResource DividerStrokeColorDefaultBrush}"
                                 Visibility="{Binding Path=(ItemsControl.AlternationIndex), RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource NotFirstRow}, FallbackValue=Collapsed}" />
                         <Border Padding="14,12">
                             <Grid>
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="36" />
+                                    <ColumnDefinition Width="38" />
                                     <ColumnDefinition Width="*" MinWidth="0" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
 
-                                <!-- 单色磁贴：SubtleFill 底 + 主文字色图标（WinUI 3 无彩色磁贴） -->
-                                <Grid Grid.Column="0" Width="32" Height="32">
+                                <!-- 图标磁贴：TileColor 14% 淡底 + 同色图标；没传色时退回单色 -->
+                                <Grid Grid.Column="0" Width="34" Height="34">
                                     <Border x:Name="TileBg" CornerRadius="{DynamicResource TileCornerRadius}"
-                                            Background="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                                            Background="{TemplateBinding TileColor}" Opacity="0.14" />
                                     <fl:Icon x:Name="TileIcon" Size="18" HorizontalAlignment="Center"
                                              VerticalAlignment="Center" Data="{TemplateBinding Icon}"
-                                             Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                             StrokeThickness="1.7"
+                                             Foreground="{TemplateBinding TileColor}" />
                                 </Grid>
 
                                 <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center">
@@ -97,20 +98,52 @@
                                                Visibility="{Binding Hint, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource StrVis}}" />
                                 </StackPanel>
 
-                                <fl:Icon Grid.Column="2" Size="14" Margin="10,0,4,0"
+                                <fl:Icon x:Name="Chevron" Grid.Column="2" Size="14" Margin="10,0,4,0"
                                          VerticalAlignment="Center"
                                          Data="{StaticResource Icon.ChevronRight}"
                                          StrokeThickness="1.4"
-                                         Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                                         Foreground="{DynamicResource TextFillColorTertiaryBrush}">
+                                    <fl:Icon.RenderTransform>
+                                        <TranslateTransform x:Name="ChevronShift" />
+                                    </fl:Icon.RenderTransform>
+                                </fl:Icon>
                             </Grid>
                         </Border>
                     </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Root" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                            <Setter TargetName="Chevron" Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <!-- 箭头轻轻向右让 2px：暗示"这一行可以进去" -->
+                            <Trigger.EnterActions>
+                                <BeginStoryboard>
+                                    <Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="ChevronShift"
+                                                         Storyboard.TargetProperty="X" To="2" Duration="0:0:0.16">
+                                            <DoubleAnimation.EasingFunction><PowerEase EasingMode="EaseOut" Power="3" /></DoubleAnimation.EasingFunction>
+                                        </DoubleAnimation>
+                                    </Storyboard>
+                                </BeginStoryboard>
+                            </Trigger.EnterActions>
+                            <Trigger.ExitActions>
+                                <BeginStoryboard>
+                                    <Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="ChevronShift"
+                                                         Storyboard.TargetProperty="X" To="0" Duration="0:0:0.16">
+                                            <DoubleAnimation.EasingFunction><PowerEase EasingMode="EaseOut" Power="3" /></DoubleAnimation.EasingFunction>
+                                        </DoubleAnimation>
+                                    </Storyboard>
+                                </BeginStoryboard>
+                            </Trigger.ExitActions>
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="Root" Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}" />
+                        </Trigger>
+                        <!-- 没传磁贴色：单色章（SubtleFill 底 + 主文字色图标） -->
+                        <Trigger Property="TileColor" Value="{x:Null}">
+                            <Setter TargetName="TileBg" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                            <Setter TargetName="TileBg" Property="Opacity" Value="1" />
+                            <Setter TargetName="TileIcon" Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter Property="Opacity" Value="0.5" />
@@ -146,16 +179,16 @@
         </Setter>
     </Style>
 
-    <!-- ===== 徽标 -->
+    <!-- ===== 徽标（小胶囊） -->
     <Style TargetType="{x:Type fl:Badge}">
-        <Setter Property="Height" Value="20" />
+        <Setter Property="Height" Value="22" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type fl:Badge}">
-                    <Border x:Name="Bd" CornerRadius="4" Padding="8,0"
+                    <Border x:Name="Bd" CornerRadius="11" Padding="9,0"
                             Background="{DynamicResource SubtleFillColorSecondaryBrush}">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Ellipse x:Name="Dot" Width="8" Height="8" Margin="0,0,5,0"
+                            <Ellipse x:Name="Dot" Width="7" Height="7" Margin="0,0,5,0"
                                      Visibility="Collapsed"
                                      Fill="{DynamicResource TextFillColorSecondaryBrush}" />
                             <TextBlock x:Name="Text" Text="{TemplateBinding Text}"
@@ -196,12 +229,12 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type fl:InfoBar}">
-                    <Border CornerRadius="8" Padding="14,12">
+                    <Border CornerRadius="10" Padding="14,12">
                         <Grid>
                             <!-- 10% 色底 + 28% 描边：两层透明叠加代替 color-mix -->
-                            <Border x:Name="Tint" CornerRadius="8" Opacity="0.10"
+                            <Border x:Name="Tint" CornerRadius="10" Opacity="0.10"
                                     Background="{DynamicResource SystemFillColorAttentionBrush}" />
-                            <Border x:Name="Stroke" CornerRadius="8" Opacity="0.28" BorderThickness="1"
+                            <Border x:Name="Stroke" CornerRadius="10" Opacity="0.28" BorderThickness="1"
                                     BorderBrush="{DynamicResource SystemFillColorAttentionBrush}" />
                             <Grid>
                                 <Grid.ColumnDefinitions>
@@ -262,7 +295,10 @@
         </Setter>
     </Style>
 
-    <!-- ===== 分区（WinUI 3：纯文字小标题 + 卡片 + 脚注，无彩色磁贴） -->
+    <!-- ===== 分区（彩色图标章 + 卡片 + 脚注） =====
+         页面一直在传 Icon / TileColor（如 GeneralPage 的齿轮蓝 / 书本绿），
+         旧版 WinUI 风格把它们闲置了；这里重新启用：14% 同色淡底 + 同色描边图标。
+         没传图标时退回纯文字标题，没传色时退回单色章。 -->
     <Style TargetType="{x:Type fl:SettingGroup}">
         <Setter Property="Margin" Value="0,0,0,28" />
         <Setter Property="AlternationCount" Value="1000" />
@@ -273,11 +309,23 @@
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type fl:SettingGroup}">
                     <StackPanel>
-                        <TextBlock x:Name="Header" Margin="2,0,0,10"
-                                   Text="{TemplateBinding Title}"
-                                   FontSize="{DynamicResource FontSizeBody}"
-                                   FontWeight="SemiBold"
-                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                        <StackPanel x:Name="Header" Orientation="Horizontal" Margin="2,0,0,10">
+                            <Grid x:Name="Tile" Width="26" Height="26" Margin="0,0,10,0"
+                                  VerticalAlignment="Center">
+                                <Border x:Name="TileTint" CornerRadius="{DynamicResource GroupTileCornerRadius}"
+                                        Background="{TemplateBinding TileColor}" Opacity="0.14" />
+                                <fl:Icon x:Name="TileIcon" Size="15" HorizontalAlignment="Center"
+                                         VerticalAlignment="Center" Data="{TemplateBinding Icon}"
+                                         StrokeThickness="1.7"
+                                         Foreground="{TemplateBinding TileColor}" />
+                            </Grid>
+                            <TextBlock x:Name="HeaderText"
+                                       Text="{TemplateBinding Title}"
+                                       FontSize="{DynamicResource FontSizeBody}"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                        </StackPanel>
 
                         <Border CornerRadius="{DynamicResource CardCornerRadius}" BorderThickness="1"
                                 Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
@@ -301,7 +349,58 @@
                             <Setter TargetName="Header" Property="Visibility" Value="Collapsed" />
                         </Trigger>
                         <Trigger Property="IsSection" Value="True">
-                            <Setter TargetName="Header" Property="Margin" Value="2,26,0,10" />
+                            <Setter TargetName="Header" Property="Margin" Value="2,28,0,10" />
+                        </Trigger>
+                        <!-- 没传图标：收起图标章，只留文字标题 -->
+                        <Trigger Property="Icon" Value="{x:Null}">
+                            <Setter TargetName="Tile" Property="Visibility" Value="Collapsed" />
+                        </Trigger>
+                        <!-- 没传磁贴色：单色章 -->
+                        <Trigger Property="TileColor" Value="{x:Null}">
+                            <Setter TargetName="TileTint" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                            <Setter TargetName="TileTint" Property="Opacity" Value="1" />
+                            <Setter TargetName="TileIcon" Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- ===== 页头（彩色图标章 + 大标题 + 导语） =====
+         每一页的统一入口：46×46 圆角图标章（页面强调色 14% 淡底 + 同色图标），
+         右侧 30px 展示体标题 + 导语。没传色时退回单色章。 -->
+    <Style TargetType="{x:Type fl:PageHeader}">
+        <Setter Property="Margin" Value="0,4,0,30" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type fl:PageHeader}">
+                    <StackPanel Orientation="Horizontal">
+                        <Grid Width="46" Height="46" VerticalAlignment="Center">
+                            <Border x:Name="TileTint" CornerRadius="13"
+                                    Background="{TemplateBinding TileColor}" Opacity="0.14" />
+                            <fl:Icon x:Name="TileIcon" Size="23" HorizontalAlignment="Center"
+                                     VerticalAlignment="Center" Data="{TemplateBinding Icon}"
+                                     StrokeThickness="1.8"
+                                     Foreground="{TemplateBinding TileColor}" />
+                        </Grid>
+                        <StackPanel Margin="15,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="{TemplateBinding Title}"
+                                       FontFamily="{DynamicResource FontFamilyDisplay}"
+                                       FontSize="30" LineHeight="38" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                            <TextBlock x:Name="LeadText" Text="{TemplateBinding Lead}"
+                                       Margin="0,3,0,0" TextWrapping="Wrap" MaxWidth="640"
+                                       FontSize="{DynamicResource FontSizeBody}"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                       Visibility="{Binding Lead, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource StrVis}}" />
+                        </StackPanel>
+                    </StackPanel>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="TileColor" Value="{x:Null}">
+                            <Setter TargetName="TileTint" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                            <Setter TargetName="TileTint" Property="Opacity" Value="1" />
+                            <Setter TargetName="TileIcon" Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

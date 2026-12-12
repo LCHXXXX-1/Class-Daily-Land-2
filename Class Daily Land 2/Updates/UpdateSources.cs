@@ -8,9 +8,9 @@ using System.Text.Json;
 namespace ClassDailyLand2.App.Updates;
 
 /// <summary>
-/// 远端 <c>version.json</c> 的取数：双源（Gitee 主 / GitHub 备）+ 破缓存。
+/// 远端 <c>version.json</c> 的取数：双地址（raw 主 / github.com 备）+ 破缓存。
 ///
-/// 为什么要破缓存：Gitee 的 <c>raw/</c> 走 CDN，发布后一段时间内还会吐旧文件，
+/// 为什么要破缓存：GitHub 的 <c>raw/</c> 走 CDN，发布后一段时间内还会吐旧文件，
 /// 用户点了检查却看不到新版本，会以为功能坏了。加 <c>?t=&lt;unix&gt;</c> + <c>no-cache</c>
 /// 把这次请求当新的取，不给 CDN 用缓存的机会。
 /// </summary>
@@ -48,7 +48,7 @@ public static class UpdateSources
 
     /// <summary>
     /// 逐个源尝试拉 version.json，返回第一个成功解析的。
-    /// 全部失败时 <c>error</c> 给出**每个源各自的失败原因**（排障时用户只知道"Gitee 挂了还是 GitHub 挂了"）。
+    /// 全部失败时 <c>error</c> 给出**每个地址各自的失败原因**（排障时能分清是没网还是某个地址被拦）。
     ///
     /// <para><c>url</c> 是**真正成功**那一条的地址（不含破缓存的 <c>?t=</c>）：
     /// 调用方要靠它区分"哪一个源供了数据"，再拿另一个源当下载兜底 ——
@@ -206,7 +206,6 @@ public static class UpdateSources
     public static string SourceName(string url)
     {
         if (string.IsNullOrWhiteSpace(url)) return "未知源";
-        if (url.Contains("gitee.com", StringComparison.OrdinalIgnoreCase)) return "Gitee";
         if (url.Contains("raw.githubusercontent.com", StringComparison.OrdinalIgnoreCase)) return "GitHub";
         if (url.Contains("github.com", StringComparison.OrdinalIgnoreCase)) return "GitHub";
         try

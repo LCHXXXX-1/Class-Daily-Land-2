@@ -56,40 +56,38 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     /// <summary>
-    /// 更新源：auto（默认，GitHub 优先，失败自动换 Gitee）/ github / gitee。
-    /// 绑定到关于页的分段选择器。
+    /// 更新源：auto（默认，raw 优先、失败换 github.com/raw）/ github（只走 raw）。
+    /// 两个地址都在 GitHub；界面只提供这两项，历史值 gitee 读出来按 auto 处理。
     /// </summary>
     public string UpdateSource
     {
         get
         {
             var value = (S.Str("update_source") ?? "").Trim().ToLowerInvariant();
-            return value is "github" or "gitee" ? value : "auto";
+            return value == "github" ? "github" : "auto";
         }
         set
         {
             var normalized = (value ?? "").Trim().ToLowerInvariant();
-            if (normalized is not ("github" or "gitee")) normalized = "auto";
-            Write("update_source", normalized);
+            Write("update_source", normalized == "github" ? "github" : "auto");
         }
     }
 
     /// <summary>
-    /// 插件市场的更新源：gitee（默认）/ github / auto（GitHub 优先，失败自动换 Gitee）。
-    /// 与程序的更新源分开设置 —— 市场是插件包，程序是安装包，两边线路不一定一样。
+    /// 插件市场的更新源：auto（默认，raw 优先、失败换 github.com/raw）/ github（只走 raw）。
+    /// 与程序的更新源分开设置 —— 市场是插件包，程序是安装包。
     /// </summary>
     public string MarketSource
     {
         get
         {
             var value = (S.Str("market_source") ?? "").Trim().ToLowerInvariant();
-            return value is "github" or "gitee" ? value : "auto";
+            return value == "github" ? "github" : "auto";
         }
         set
         {
             var normalized = (value ?? "").Trim().ToLowerInvariant();
-            if (normalized is not ("github" or "gitee")) normalized = "auto";
-            Write("market_source", normalized);
+            Write("market_source", normalized == "github" ? "github" : "auto");
         }
     }
 

@@ -3,9 +3,8 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:fl="clr-namespace:ClassDailyLand2.App.Controls">
     <StackPanel>
-        <TextBlock Style="{StaticResource PageTitle}" Text="插件" />
-        <TextBlock Style="{StaticResource PageLead}"
-                   Text="插件可以向灵动岛小部件、下拉面板和「班级日常」主窗提供内容。此处可管理已安装的插件，也可从插件市场一键安装。" />
+        <fl:PageHeader Title="插件" Lead="插件可以向灵动岛小部件、下拉面板和「班级日常」主窗提供内容。此处可管理已安装的插件，也可从插件市场一键安装。"
+                       Icon="{StaticResource Icon.Puzzle}" TileColor="#FF8764B8" />
 
         <!--
           两段：已安装 / 插件市场。选择器已经搬到设置窗口顶部的子页面胶囊里，
@@ -62,16 +61,15 @@
             <fl:InfoBar x:Name="MarketBar" Severity="Information" Title="插件市场"
                         Message="正在获取插件市场…" IsClosable="False" Margin="0,0,0,12" />
 
-            <!-- 更新源：默认 GitHub 优先，GitHub 拉不到就自动换 Gitee -->
+            <!-- 更新源：两个地址都在 GitHub，自动 = 先 raw，失败再换 github.com/raw -->
             <StackPanel Orientation="Horizontal" Margin="4,0,0,10">
                 <TextBlock Text="更新源" Style="{StaticResource CaptionText}" VerticalAlignment="Center" />
                 <fl:SelectorBar x:Name="MarketSourceBar" Margin="10,0,0,0">
                     <fl:SelectorItem Value="auto" Label="自动" />
-                    <fl:SelectorItem Value="github" Label="GitHub" />
-                    <fl:SelectorItem Value="gitee" Label="Gitee" />
+                    <fl:SelectorItem Value="github" Label="仅直连" />
                 </fl:SelectorBar>
                 <TextBlock Style="{StaticResource CaptionText}" Margin="10,0,0,0" VerticalAlignment="Center"
-                           Text="自动：优先 GitHub，失败时切换至 Gitee" />
+                           Text="自动：优先 raw.githubusercontent，失败时切换至 github.com/raw" />
             </StackPanel>
 
             <!-- 搜索 + 立即同步：按钮放右上角，列表再长也随手可点 -->
@@ -94,7 +92,7 @@
             </fl:SettingGroup>
 
             <TextBlock Style="{StaticResource CaptionText}" Margin="4,12,0,0"
-                       Text="「立即同步」将忽略本地缓存并重新获取索引（主源 GitHub，失败时自动切换 Gitee）。安装包会进行 sha256 校验并核对包内清单。" />
+                       Text="「立即同步」将忽略本地缓存并重新获取索引（优先 raw.githubusercontent，失败时自动切换 github.com/raw）。安装包会进行 sha256 校验并核对包内清单。" />
             <TextBlock x:Name="MarketSummary" Style="{StaticResource CaptionText}" Margin="4,4,0,0" />
         </StackPanel>
     </StackPanel>

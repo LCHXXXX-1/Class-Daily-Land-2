@@ -20,8 +20,8 @@
            看着像渲染坏了（截图里那块空白就是这么来的）；现在材质行恒在，卡片不会空。
     -->
     <StackPanel>
-        <TextBlock Style="{StaticResource PageTitle}" Text="个性化" />
-        <TextBlock Style="{StaticResource PageLead}" Text="配色、窗口背景与材质" />
+        <fl:PageHeader Title="个性化" Lead="配色、窗口背景与材质"
+                       Icon="{StaticResource Icon.Palette}" TileColor="#FFB146C2" />
 
         <!-- ——————————————— 主题 ——————————————— -->
         <fl:SettingGroup Title="主题"

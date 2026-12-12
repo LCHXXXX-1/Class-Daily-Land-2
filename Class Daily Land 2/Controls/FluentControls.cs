@@ -366,6 +366,36 @@ public class SettingGroup : ItemsControl
 }
 
 /// <summary>
+/// 页头：彩色图标章 + 大标题 + 导语。设置中心每一页的统一入口，
+/// 图标章用页面自己的强调色（14% 淡底 + 同色图标），给每页一个可识别的"封面"。
+/// </summary>
+public class PageHeader : Control
+{
+    static PageHeader()
+    {
+        DefaultStyleKeyProperty.OverrideMetadata(typeof(PageHeader),
+            new FrameworkPropertyMetadata(typeof(PageHeader)));
+    }
+
+    public static readonly DependencyProperty TitleProperty = DependencyProperty.Register(
+        nameof(Title), typeof(string), typeof(PageHeader), new PropertyMetadata(""));
+
+    public static readonly DependencyProperty LeadProperty = DependencyProperty.Register(
+        nameof(Lead), typeof(string), typeof(PageHeader), new PropertyMetadata(""));
+
+    public static readonly DependencyProperty IconProperty = DependencyProperty.Register(
+        nameof(Icon), typeof(Geometry), typeof(PageHeader), new PropertyMetadata(null));
+
+    public static readonly DependencyProperty TileColorProperty = DependencyProperty.Register(
+        nameof(TileColor), typeof(Brush), typeof(PageHeader), new PropertyMetadata(null));
+
+    public string Title { get => (string)GetValue(TitleProperty); set => SetValue(TitleProperty, value); }
+    public string Lead { get => (string)GetValue(LeadProperty); set => SetValue(LeadProperty, value); }
+    public Geometry? Icon { get => (Geometry?)GetValue(IconProperty); set => SetValue(IconProperty, value); }
+    public Brush? TileColor { get => (Brush?)GetValue(TileColorProperty); set => SetValue(TileColorProperty, value); }
+}
+
+/// <summary>
 /// 描边图标：把 24×24 网格的 Geometry 等比缩放到 Size。
 /// 不直接用 Viewbox 包 Path —— Viewbox 会按几何包围盒贴合，各图标实际边界不同，
 /// 同一 Size 下视觉粗细就不一致了；这里固定一个 24×24 的画布再缩放。

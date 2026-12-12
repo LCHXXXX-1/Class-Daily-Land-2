@@ -3,12 +3,12 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:fl="clr-namespace:ClassDailyLand2.App.Controls">
     <StackPanel>
-        <TextBlock Style="{StaticResource PageTitle}" Text="作业" />
-        <TextBlock Style="{StaticResource PageLead}" Text="布置与修改作业，改动即时生效" />
+        <fl:PageHeader Title="作业" Lead="布置与修改作业，改动即时生效"
+                       Icon="{StaticResource Icon.Book}" TileColor="#FF107C10" />
 
         <!-- 编辑器内嵌在本页（与 web 版一致：不带取消 / 确认，改动即时生效） -->
         <fl:SettingGroup Title="作业编辑器" Icon="{StaticResource Icon.Book}" TileColor="#FF107C10"
-                         CardPadding="18">
+                         CardPadding="20">
             <ContentControl x:Name="EditorHost" />
             <Button x:Name="OpenFolderButton" Padding="12,0" MinWidth="0" Margin="0,12,0,0"
                     HorizontalAlignment="Left">

@@ -1,25 +1,24 @@
 <UserControl x:Class="ClassDailyLand2.App.Views.Pages.SchedulePage"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:fl="clr-namespace:ClassDailyLand2.App.Controls">
+             xmlns:t="clr-namespace:ClassDailyLand2.App.Controls.Touch">
     <StackPanel>
-        <TextBlock Style="{StaticResource PageTitle}" Text="课表与提醒" />
-        <TextBlock Style="{StaticResource PageLead}" Text="上课提醒、课表与值日生" />
+        <t:TouchPageHeader Title="课表与提醒" Lead="上课提醒、课表与值日生"
+                           Icon="{StaticResource Icon.Clock}" TileColor="#FFFF9D5C" />
 
-        <!-- 上课提醒 -->
-        <fl:SettingGroup Title="上课提醒" Icon="{StaticResource Icon.Clock}" TileColor="#FFF7630C">
-                    <fl:SettingRow Title="倒计时时长" Hint="上课前以蓝色倒计时条显示剩余时间">
-                        <fl:NumberBox Minimum="5" Maximum="600" Step="5" Suffix=" 秒"
-                                      Value="{Binding IslandCountdownSec, Mode=TwoWay}" Label="倒计时时长" />
-                    </fl:SettingRow>
-                    <fl:SettingRow Title="提前提醒" Hint="整体提前若干分钟进入上课状态（下课时间保持不变）">
-                        <fl:NumberBox Minimum="0" Maximum="60" Step="1" Suffix=" 分钟"
-                                      Value="{Binding ScheduleAdvanceMinutes, Mode=TwoWay}" Label="提前提醒" />
-                    </fl:SettingRow>
-                    <fl:SettingRow Title="时间偏移" Hint="负值表示提前，正值表示延后">
-                        <fl:NumberBox Minimum="-1800" Maximum="1800" Step="1" Suffix=" 秒"
-                                      Value="{Binding ScheduleTimeOffsetSeconds, Mode=TwoWay}" Label="时间偏移" />
-                    </fl:SettingRow>
-        </fl:SettingGroup>
+        <t:TouchSection Title="上课提醒" Icon="{StaticResource Icon.Clock}" TileColor="#FFFF9D5C">
+            <t:TouchRow Title="倒计时时长" Hint="上课前以蓝色倒计时条显示剩余时间">
+                <t:TouchStepper Minimum="5" Maximum="600" Step="5" Suffix=" 秒"
+                                Value="{Binding IslandCountdownSec, Mode=TwoWay}" Label="倒计时时长" />
+            </t:TouchRow>
+            <t:TouchRow Title="提前提醒" Hint="整体提前若干分钟进入上课状态（下课时间不变）">
+                <t:TouchStepper Minimum="0" Maximum="60" Step="1" Suffix=" 分钟"
+                                Value="{Binding ScheduleAdvanceMinutes, Mode=TwoWay}" Label="提前提醒" />
+            </t:TouchRow>
+            <t:TouchRow Title="时间偏移" Hint="负值表示提前，正值表示延后">
+                <t:TouchStepper Minimum="-1800" Maximum="1800" Step="1" Suffix=" 秒"
+                                Value="{Binding ScheduleTimeOffsetSeconds, Mode=TwoWay}" Label="时间偏移" />
+            </t:TouchRow>
+        </t:TouchSection>
     </StackPanel>
 </UserControl>
