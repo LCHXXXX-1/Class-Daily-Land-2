@@ -1,0 +1,12 @@
+<Solution>
+  <Project Path="Class Daily Land 2/Class Daily Land 2.csproj" />
+  <Project Path="ClassDailyLand2.Plugin.Abstractions/ClassDailyLand2.Plugin.Abstractions.csproj" />
+  <Folder Name="/LiquidGlass/">
+    <Project Path="Class Daily Land 2/LiquidGlass/src/LiquidGlass.Core/LiquidGlass.Core.csproj" />
+    <Project Path="Class Daily Land 2/LiquidGlass/src/LiquidGlass.Rendering/LiquidGlass.Rendering.csproj" />
+    <Project Path="Class Daily Land 2/LiquidGlass/src/LiquidGlass.Rendering.Wpf/LiquidGlass.Rendering.Wpf.csproj" />
+    <Project Path="Class Daily Land 2/LiquidGlass/src/LiquidGlass.Rendering.DirectX/LiquidGlass.Rendering.DirectX.csproj" />
+    <Project Path="Class Daily Land 2/LiquidGlass/src/LiquidGlass.Controls/LiquidGlass.Controls.csproj" />
+    <Project Path="Class Daily Land 2/LiquidGlass/tools/LiquidGlass.ShaderCompiler/LiquidGlass.ShaderCompiler.csproj" />
+  </Folder>
+</Solution>

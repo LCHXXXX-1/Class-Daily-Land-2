@@ -1,0 +1,71 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    WPF 渲染后端：GlassEffect（ShaderEffect）、共享背景采样、模糊预处理。
+    着色器在**构建期**编译成 ps_2_0 字节码；运行时只读字节码，不编译、不重编。
+  -->
+  <PropertyGroup>
+    <UseWPF>true</UseWPF>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>LiquidGlass.Rendering.Wpf</RootNamespace>
+    <AssemblyName>LiquidGlass.Rendering.Wpf</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\LiquidGlass.Core\LiquidGlass.Core.csproj" />
+    <ProjectReference Include="..\LiquidGlass.Rendering\LiquidGlass.Rendering.csproj" />
+  </ItemGroup>
+
+  <!-- 只借构建顺序，不引程序集依赖 -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\tools\LiquidGlass.ShaderCompiler\LiquidGlass.ShaderCompiler.csproj"
+                      ReferenceOutputAssembly="false" PrivateAssets="all" />
+  </ItemGroup>
+
+  <!--
+    构建期 HLSL 预编译：
+      · 编译器工具先构建（挂在 ResolveProjectReferences 之后，保证项目引用的输出已存在；
+        旧写法的 BeforeTargets="PrepareForBuild" 跑在 P2P 构建之前，全新克隆时工具 dll 还不存在）
+      · 工具内部做时间戳增量，源码没变就跳过
+      · 编译失败让整个构建失败 —— 静默沿用旧字节码比报错更危险
+      · 产出的 *.ps 在这里动态加进 Resource，避免"首次克隆项目时目录为空"导致漏资源
+  -->
+  <Target Name="CompileGlassShaders" AfterTargets="ResolveProjectReferences">
+    <PropertyGroup>
+      <_ShaderSrc>$(MSBuildProjectDirectory)\Shaders</_ShaderSrc>
+      <_ShaderOut>$(MSBuildProjectDirectory)\Shaders\Compiled</_ShaderOut>
+    </PropertyGroup>
+
+    <ItemGroup>
+      <_ShaderToolProj Include="@(ProjectReference)" Condition="$([System.String]::Copy('%(Filename)').Contains('LiquidGlass.ShaderCompiler'))" />
+    </ItemGroup>
+
+    <Error Condition="'@(_ShaderToolProj)' == ''"
+           Text="[LiquidGlass] 未找到 LiquidGlass.ShaderCompiler 项目引用，无法预编译着色器。" />
+
+    <!-- ★ 用 GetTargetPath 让工具项目自己报告输出 dll 路径。
+         旧写法硬编码 bin\$(Configuration)\net10.0-windows\：工具 TFM 一升级（net11 等）
+         路径就悄悄失效，且换 TFM 后 bin 根下可能同时存在多个框架目录。 -->
+    <MSBuild Projects="@(_ShaderToolProj)" Targets="GetTargetPath" BuildInParallel="$(BuildInParallel)">
+      <Output TaskParameter="TargetOutputs" ItemName="_ShaderToolOutputs" />
+    </MSBuild>
+
+    <PropertyGroup>
+      <_ShaderTool>@(_ShaderToolOutputs->'%(FullPath)')</_ShaderTool>
+    </PropertyGroup>
+
+    <Error Condition="'$(_ShaderTool)' == '' Or !Exists('$(_ShaderTool)')"
+           Text="[LiquidGlass] 着色器编译工具不存在：'$(_ShaderTool)'。请确认 LiquidGlass.ShaderCompiler 已随本次构建产出。" />
+
+    <MakeDir Directories="$(_ShaderOut)" />
+
+    <Message Importance="high" Text="[LiquidGlass] 预编译 HLSL → ps_2_0 ..." />
+    <Exec Command='dotnet "$(_ShaderTool)" "$(_ShaderSrc)" "$(_ShaderOut)"'
+          ContinueOnError="false" />
+
+    <ItemGroup>
+      <Resource Include="$(_ShaderOut)\*.ps" />
+    </ItemGroup>
+  </Target>
+
+</Project>

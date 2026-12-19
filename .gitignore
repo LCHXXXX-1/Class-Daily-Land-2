@@ -1,0 +1,15 @@
+bin/
+obj/
+publish/
+.vs/
+packages/
+*.user
+*.slnLaunch.user
+*.binlog
+.env
+.env.*
+*.env
+*.key
+*.pem
+*.pfx
+secrets/

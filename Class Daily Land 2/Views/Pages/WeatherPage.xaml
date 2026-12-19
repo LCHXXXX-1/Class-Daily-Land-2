@@ -1,0 +1,73 @@
+<UserControl x:Class="ClassDailyLand2.App.Views.Pages.WeatherPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:fl="clr-namespace:ClassDailyLand2.App.Controls">
+    <StackPanel>
+        <fl:PageHeader Title="天气" Lead="实时天气与天气动画：自动定位当前位置，并在灵动岛或作业窗口显示当前天气"
+                       Icon="{StaticResource Icon.Calendar}" TileColor="#FF107C10" />
+
+        <fl:SettingGroup Title="总开关" Icon="{StaticResource Icon.Shield}" TileColor="#FF0F6CBD"
+                         Note="灾害预警接管灵动岛期间，天气自动移至作业窗口显示；预警结束后恢复">
+            <fl:SettingRow Title="启用天气" Hint="关闭后不再进行定位，也不再请求任何数据">
+                <fl:FluentToggle IsChecked="{Binding WeatherEnabled, Mode=TwoWay}" Label="天气" />
+            </fl:SettingRow>
+            <fl:SettingRow Title="显示位置"
+                           Hint="灵动岛：以小部件形式显示（动画图标与温度）；作业窗口：显示在主窗口天气区域">
+                <ComboBox x:Name="ShowOnBox" Width="190" SelectionChanged="OnShowOnChanged">
+                    <ComboBoxItem Content="灵动岛" Tag="island" />
+                    <ComboBoxItem Content="作业窗口" Tag="main" />
+                    <ComboBoxItem Content="不显示" Tag="off" />
+                </ComboBox>
+            </fl:SettingRow>
+            <fl:SettingRow Title="天气动画" Hint="关闭后仅显示静态图形，对灵动岛与作业窗口同时生效">
+                <fl:FluentToggle IsChecked="{Binding WeatherAnimations, Mode=TwoWay}" Label="天气动画" />
+            </fl:SettingRow>
+        </fl:SettingGroup>
+
+        <fl:SettingGroup Title="位置" Icon="{StaticResource Icon.Calendar}" TileColor="#FF107C10"
+                         Note="天气、气象预警与地震倒计时共用同一套位置。IP 定位精度通常只到市或区，偏差较大时可在下方手动选择到区县">
+            <fl:SettingRow Title="自动定位（IP）"
+                           Hint="开启：优先按 IP 定位，失败时改用下方手动选择的省市区；关闭：仅按下方选择的省市区查询">
+                <fl:FluentToggle x:Name="AutoLocateBox" IsChecked="{Binding AutoLocate, Mode=TwoWay}"
+                                 Checked="OnAutoLocateChanged" Unchecked="OnAutoLocateChanged"
+                                 Label="自动定位" />
+            </fl:SettingRow>
+            <fl:SettingRow Title="省 / 直辖市" Hint="开启自动定位时，以下几行只读，显示 IP 解析结果">
+                <ComboBox x:Name="ProvinceBox" Width="200" SelectionChanged="OnProvinceChanged" />
+            </fl:SettingRow>
+            <fl:SettingRow Title="市 / 州">
+                <ComboBox x:Name="CityBox" Width="200" SelectionChanged="OnCityChanged" />
+            </fl:SettingRow>
+            <fl:SettingRow Title="区县（可选）" Hint="选择越精确，坐标越准确；自动定位时由 IP 结果自动填充">
+                <ComboBox x:Name="DistrictBox" Width="200" SelectionChanged="OnDistrictChanged" />
+            </fl:SettingRow>
+            <!--
+              原来这里有一行「手动经纬度」（两个空输入框 + 应用）。删掉了：
+              普通用户不会知道自家小区是多少度、多少分，空着两个框只会让人卡住不选。
+              定位口径统一成「省 / 市 / 区县」三级下拉，坐标一律由下面这张行政区划表查出来。
+            -->
+            <TextBlock x:Name="StatusText" Margin="20,12,20,4" TextWrapping="Wrap"
+                       FontFamily="{DynamicResource FontFamilyMono}"
+                       FontSize="{DynamicResource FontSizeCaption}"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                       Text="正在检测…" />
+            <StackPanel Orientation="Horizontal" Margin="20,4,20,14">
+                <Button Content="重新定位" Click="OnRelocate"
+                        Style="{StaticResource AccentButton}" Padding="12,4,12,5" />
+                <Button Content="立即刷新天气" Click="OnRefresh"
+                        Style="{StaticResource SubtleButton}" Padding="12,4,12,5" Margin="8,0,0,0" />
+            </StackPanel>
+        </fl:SettingGroup>
+
+        <fl:SettingGroup Title="刷新" Icon="{StaticResource Icon.Clock}" TileColor="#FF8661C5">
+            <fl:SettingRow Title="刷新间隔" Hint="天气数据更新频率；间隔过短会增加网络请求">
+                <fl:NumberBox Minimum="300" Maximum="3600" Step="60" Suffix=" 秒"
+                              Value="{Binding WeatherRefreshSec, Mode=TwoWay}" Label="刷新间隔" />
+            </fl:SettingRow>
+        </fl:SettingGroup>
+
+        <fl:SettingGroup Title="动画预览" Icon="{StaticResource Icon.Island}" TileColor="#FFC42B1C">
+            <WrapPanel x:Name="PreviewPanel" Margin="20,8,20,18" />
+        </fl:SettingGroup>
+    </StackPanel>
+</UserControl>

@@ -1,0 +1,611 @@
+<Window x:Class="ClassDailyLand2.App.Views.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:fl="clr-namespace:ClassDailyLand2.App.Controls"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        xmlns:rw="clr-namespace:LiquidGlass.Rendering.Wpf;assembly=LiquidGlass.Rendering.Wpf"
+        xmlns:dx="clr-namespace:LiquidGlass.Rendering.DirectX;assembly=LiquidGlass.Rendering.DirectX"
+        xmlns:core="clr-namespace:LiquidGlass.Core;assembly=LiquidGlass.Core"
+        Title="设置"
+        Width="1232" Height="762" MinWidth="880" MinHeight="620"
+        WindowStartupLocation="CenterScreen"
+        WindowStyle="None" ResizeMode="CanResize"
+        Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+        TextOptions.TextFormattingMode="Ideal"
+        UseLayoutRounding="True"
+        FontFamily="{DynamicResource FontFamilyText}"
+        FontSize="{DynamicResource FontSizeBody}"
+        Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+
+    <shell:WindowChrome.WindowChrome>
+        <!-- Win10 亚克力会在 ApplyWindowChrome 里把 GlassFrameThickness 收到 0，避免玻璃帧白边 -->
+        <shell:WindowChrome CaptionHeight="48" ResizeBorderThickness="6"
+                            CornerRadius="0" GlassFrameThickness="-1"
+                            UseAeroCaptionButtons="False" />
+    </shell:WindowChrome.WindowChrome>
+
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <!-- 设置中心专属设计层：令牌覆盖 + 开关/ToolTip 精修（只在本窗口生效） -->
+                <ResourceDictionary Source="pack://application:,,,/Themes/Settings.Redesign.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <!-- DX11 玻璃材质参数（D3DGlassLayer 使用）
+                 SurfaceOpacity/EdgeOpacity：玻璃自己那层薄白（云母下采样是透明的，
+                 不能垫灰底，只能靠这层薄白立住）；代码里会再按同一组值覆盖一次。 -->
+            <core:GlassParameters x:Key="NavGlassParams" CornerRadius="28"
+                                   RefractionPixels="9" RefractionBand="13"
+                                   Dispersion="0.05" RimStrength="0"
+                                   ShadowLift="0.04" BackdropScale="1.0"
+                                   SurfaceOpacity="0.16" EdgeOpacity="0.12" />
+            <core:GlassParameters x:Key="SubGlassParams" CornerRadius="26"
+                                   RefractionPixels="7" RefractionBand="12"
+                                   Dispersion="0.05" RimStrength="0"
+                                   ShadowLift="0.04" BackdropScale="1.0"
+                                   SurfaceOpacity="0.16" EdgeOpacity="0.12" />
+
+            <!--
+              键盘焦点框：只有**用键盘走到这一项**时才出现（WPF 的 FocusVisualStyle 机制，
+              鼠标点过不会亮），而且是强调色细线 —— 之前那个 2px 黑圈是模板里的 FocusRing，
+              鼠标一点就跟着出来，看着像"选中项套了个黑框"。
+            -->
+            <Style x:Key="NavFocusVisual">
+                <Setter Property="Control.Template">
+                    <Setter.Value>
+                        <ControlTemplate>
+                            <Border Margin="-1" CornerRadius="{DynamicResource NavCornerRadius}"
+                                    BorderThickness="2"
+                                    BorderBrush="{DynamicResource FocusStrokeColorOuterBrush}" />
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!--
+              导航项：38 高 / 全圆角（= 胶囊）。整条导航装在一张圆角玻璃卡里（NavGlass），
+              选中项是卡里的**内层小胶囊**（更白 + 细描边 + 图标强调色 + 文字 SemiBold），
+              左侧再叠一条会滑动的强调蓝条（NavMarker，代码里单条独立强调条，跟高亮项走）。
+            -->
+            <Style x:Key="NavItem" TargetType="RadioButton">
+                <Setter Property="FocusVisualStyle" Value="{StaticResource NavFocusVisual}" />
+                <!-- 高度走资源：设置窗口的 Settings.Redesign 把它定为 38 -->
+                <Setter Property="Height" Value="{DynamicResource NavItemHeight}" />
+                <Setter Property="Margin" Value="2,3,2,3" />
+                <Setter Property="Padding" Value="12,0" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="RadioButton">
+                            <Grid>
+                                <Border x:Name="Bd" Background="Transparent"
+                                        CornerRadius="{DynamicResource NavCornerRadius}"
+                                        BorderThickness="1" BorderBrush="Transparent"
+                                        Padding="{TemplateBinding Padding}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="20" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="Ico"
+                                                   FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                   FontSize="16"
+                                                   Text="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                   VerticalAlignment="Center" />
+                                        <TextBlock x:Name="Lbl" Grid.Column="1" Margin="13,0,0,0"
+                                                   Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}"
+                                                   VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Foreground="{TemplateBinding Foreground}" />
+                                    </Grid>
+                                </Border>
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <!--
+                                  悬停不铺底色：以前鼠标扫过（以及按下的一瞬间）会在条目上先出现一块灰色，
+                                  然后才轮到那块玻璃滑过来 —— 看起来就像"先弹了个灰板子"。
+                                  现在悬停只把图标提亮，选中反馈完全交给 NavLens 那块玻璃。
+                                -->
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Ico" Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <!-- 选中态不画底色：那层"玻璃"是 NavLens 一块在条目间滑动的东西 -->
+                                    <Setter TargetName="Ico" Property="Foreground" Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                                    <Setter TargetName="Lbl" Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+                                    <Setter TargetName="Lbl" Property="FontWeight" Value="SemiBold" />
+                                </Trigger>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Setter TargetName="Bd" Property="Opacity" Value="0.78" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!--
+              顶部胶囊里的子页面标签：一条横向胶囊栏，只放当前左侧大项下的子页面。
+              选中底不是自己画的：由外面那块灰色 SubLens 在标签间左右滑动；
+              标签本身只负责文字颜色与半粗，悬停仅对未选中项提亮。
+            -->
+            <Style x:Key="SubNavItem" TargetType="RadioButton">
+                <Setter Property="FocusVisualStyle" Value="{StaticResource FluentFocusVisual}" />
+                <Setter Property="Height" Value="34" />
+                <Setter Property="Padding" Value="16,0" />
+                <Setter Property="Margin" Value="1,0" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}" />
+                <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="RadioButton">
+                            <Border x:Name="Bd" CornerRadius="17"
+                                    Background="Transparent"
+                                    BorderBrush="Transparent"
+                                    BorderThickness="1"
+                                    Padding="{TemplateBinding Padding}">
+                                <TextBlock Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}"
+                                           FontSize="{TemplateBinding FontSize}"
+                                           FontWeight="{TemplateBinding FontWeight}"
+                                           Foreground="{TemplateBinding Foreground}"
+                                           VerticalAlignment="Center"
+                                           HorizontalAlignment="Center" />
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <MultiTrigger>
+                                    <MultiTrigger.Conditions>
+                                        <Condition Property="IsMouseOver" Value="True" />
+                                        <Condition Property="IsChecked" Value="False" />
+                                    </MultiTrigger.Conditions>
+                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                                </MultiTrigger>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                </Trigger>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Setter TargetName="Bd" Property="Opacity" Value="0.78" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!--
+              顶栏标签溢出时两端的翻页箭头：平时不出现（Visibility 由代码按溢出情况切），
+              出现时给一层很淡的灰底 —— 有底色才读得出"这是个按钮"，也把 28×28 的
+              点击范围画出来，不至于跟旁边的标签糊在一起。
+            -->
+            <Style x:Key="SubNavArrow" TargetType="Button">
+                <Setter Property="Width" Value="28" />
+                <Setter Property="Height" Value="28" />
+                <Setter Property="Margin" Value="2,0" />
+                <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="FocusVisualStyle" Value="{StaticResource FluentFocusVisual}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="14">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ControlFillColorSecondaryBrush}" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+        </ResourceDictionary>
+    </Window.Resources>
+    <Grid x:Name="RootGrid">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="48" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!--
+          背景采样层：玻璃控件（iOS 26 开关等）从这一层取"我身下是什么"。
+          它铺在最底、画的是窗口背景本身，因此是玻璃的**兄弟节点**而不是祖先 ——
+          采样祖先会把玻璃自己也截进去（自反馈）。云母/亚克力的背板在 DWM 里、
+          WPF 取不到像素，此时玻璃自动退回分层外观。
+        -->
+        <Border x:Name="BackdropLayer" Grid.RowSpan="2" IsHitTestVisible="False"
+                Background="{DynamicResource SolidBackgroundFillColorBaseBrush}" />
+
+        <!-- 标题栏（云母生效时透明，让背景透上来） -->
+        <Grid x:Name="TitleBar" Grid.Row="0" Background="Transparent">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                <Button Width="38" Height="32" Padding="0"
+                        Style="{StaticResource SubtleButton}"
+                        shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                        Click="OnClose" ToolTip="返回">
+                    <TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                               FontSize="16" Text="&#xE72B;" />
+                </Button>
+                <TextBlock Text="设置" Margin="10,0,0,0"
+                           VerticalAlignment="Center"
+                           FontSize="{DynamicResource FontSizeCaption}"
+                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            </StackPanel>
+
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"
+                        shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                <Button x:Name="MinimizeButton" Style="{StaticResource CaptionButton}" Click="OnMinimize" ToolTip="最小化">
+                    <fl:Icon Size="16" Data="{StaticResource Icon.Minimize}" />
+                </Button>
+                <Button x:Name="MaximizeButton" Style="{StaticResource CaptionButton}" Click="OnToggleMaximize" ToolTip="最大化">
+                    <fl:Icon x:Name="MaximizeIcon" Size="16" Data="{StaticResource Icon.Maximize}" />
+                </Button>
+                <Button x:Name="CloseButton" Style="{StaticResource CaptionCloseButton}" Click="OnClose" ToolTip="关闭">
+                    <fl:Icon Size="16" Data="{StaticResource Icon.Close}" />
+                </Button>
+            </StackPanel>
+        </Grid>
+
+        <!-- 主体：264 侧栏（品牌块 + 查找设置 + 玻璃导航卡）+ 右侧漂浮内容板 -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" MinWidth="0" />
+            </Grid.ColumnDefinitions>
+
+            <!--
+              侧栏三层：品牌块 → 「查找设置」长条 → 导航玻璃卡。
+              玻璃卡是一个整体的圆角容器（圆角 + 半透明），导航项在里面是内层小胶囊；
+              强调蓝条是卡里一条独立元素，跟着高亮项滑动。
+            -->
+            <Grid x:Name="NavPane" Grid.Column="0" Width="{DynamicResource NavPaneWidth}"
+                  Background="Transparent">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <!-- 品牌块：应用图标 + 应用名 / 设置中心（两行，给侧栏一个语境锚点） -->
+                <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="20,10,16,4">
+                    <Border Width="32" Height="32" CornerRadius="9"
+                            VerticalAlignment="Center"
+                            Background="{DynamicResource AccentFillColorDefaultBrush}">
+                        <Grid>
+                            <!-- 图标上的一抹斜向柔光：让品牌块读起来有体积 -->
+                            <Border CornerRadius="9" IsHitTestVisible="False">
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                        <GradientStop Color="#30FFFFFF" Offset="0" />
+                                        <GradientStop Color="#00FFFFFF" Offset="0.65" />
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                            </Border>
+                            <TextBlock Text="C" FontSize="16" FontWeight="SemiBold"
+                                       FontFamily="{DynamicResource FontFamilyDisplay}"
+                                       Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Grid>
+                    </Border>
+                    <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Text="Class Daily Land 2"
+                                   FontSize="{DynamicResource FontSizeBody}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                        <TextBlock Text="设置中心" Margin="0,1,0,0"
+                                   FontSize="{DynamicResource FontSizeCaption}"
+                                   Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- 查找设置：导航栏上方的一条长条，实时过滤导航，Enter 跳到第一个匹配 -->
+                <TextBox x:Name="SearchBox" Grid.Row="1" Style="{StaticResource NavSearchStrip}"
+                         Tag="查找设置" Margin="12,8,12,10" Height="34" />
+
+                <!-- 导航玻璃卡：圆角 + 半透明；「关于」钉在卡片最底下 -->
+                <!-- 环境光：一层极淡的左上柔光，给整块玻璃一个光的方向 -->
+                <Border Grid.Row="2" Margin="12,0,12,12" IsHitTestVisible="False"
+                        CornerRadius="{DynamicResource NavPaneCornerRadius}">
+                    <Border.Background>
+                        <RadialGradientBrush Center="0.12,0.02" GradientOrigin="0.12,0.02"
+                                             RadiusX="1.1" RadiusY="0.9">
+                            <GradientStop Color="#26FFFFFF" Offset="0" />
+                            <GradientStop Color="#00FFFFFF" Offset="0.75" />
+                        </RadialGradientBrush>
+                    </Border.Background>
+                </Border>
+
+                <!--
+                  落影层：玻璃要"浮起来"就得有影子（web 那套配方里 0 8px 32px 那一条）。
+                  单独放一个元素是因为 DropShadowEffect 会把整个元素连同文字一起栅格化，
+                  直接加在卡片上字会发虚；这里它只有 2% 黑，肉眼看不见本体，只看得到影子。
+                -->
+                <Border x:Name="NavGlassShadow" Grid.Row="2" Margin="12,0,12,12"
+                        CornerRadius="{DynamicResource NavPaneCornerRadius}"
+                        Background="#05000000" IsHitTestVisible="False">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="30" ShadowDepth="8" Direction="270"
+                                          Opacity="0.45" Color="#141414" />
+                    </Border.Effect>
+                </Border>
+
+                <!--
+                  注意：这里**不铺底色**（Transparent）。玻璃的那层白膜在彩色背景下会把颜色
+                  洗成灰绿，看着像垫了一块灰板子 —— 底色一律交给云母/背景，玻璃只负责
+                  边缘的一圈高光/暗边 + 跟随指针的柔光。
+                -->
+                <Border x:Name="NavGlass" Grid.Row="2" Margin="12,0,12,12"
+                        CornerRadius="{DynamicResource NavPaneCornerRadius}"
+                        Background="{DynamicResource NavGlassBrush}"
+                        BorderBrush="{DynamicResource NavGlassRimBrush}"
+                        BorderThickness="1">
+                    <Grid>
+                        <!-- 内层倒角：贴边 1px 的亮→暗线，与外圈高光一起读出"玻璃有厚度" -->
+                        <Border CornerRadius="17" BorderThickness="1"
+                                BorderBrush="{DynamicResource NavGlassBevelBrush}"
+                                IsHitTestVisible="False" />
+                        <!--
+                          选中「液态玻璃」：**同一块玻璃**在条目之间滑过去，条目自己不画底色。
+                          排在 DockPanel 之前 = 在文字下面；位移只动 Transform（不动布局）。
+                        -->
+                        <Canvas x:Name="LensCanvas" IsHitTestVisible="False" ClipToBounds="True">
+                            <!--
+                              选中「液态玻璃」：与 LiquidGlass demo 里那块胶囊同一套渲染
+                              （GlassLayer 真折射 + 着色器边光），只是把尺寸改成导航条目的。
+                              之前手画的白膜/扫光/径向光/内倒角全去掉 —— 那些是在拿不到
+                              背景像素时的替代品，现在有真折射就不该再叠一层白边。
+                            -->
+                            <Border x:Name="NavLens" Width="220" Height="{DynamicResource NavItemHeight}"
+                                    CornerRadius="{DynamicResource NavCornerRadius}"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    RenderTransformOrigin="0.5,0.5"
+                                    Visibility="Collapsed">
+                                <Border.Effect>
+                                    <!-- 极轻的落影：只负责"浮起来"，不能读成灰色背景 -->
+                                    <DropShadowEffect BlurRadius="8" ShadowDepth="1" Direction="270"
+                                                      Opacity="0.16" Color="#000000" />
+                                </Border.Effect>
+                                <Border.RenderTransform>
+                                    <TransformGroup>
+                                        <ScaleTransform x:Name="LensScale" />
+                                        <TranslateTransform x:Name="LensShift" />
+                                    </TransformGroup>
+                                </Border.RenderTransform>
+                                <Grid>
+                                    <!-- 玻璃本体：折射、边光、厚度全在着色器里 -->
+                                    <!-- DX11 3D 加速玻璃层：GPU 渲染（ps_5_0，无指令限制） -->
+                                    <dx:D3DGlassLayer x:Name="NavLensGlass" IsHitTestVisible="False"
+                                                      Material="{DynamicResource NavGlassParams}" />
+                                    <!--
+                                      以前这里还有一层 TabSelectedBrush（#1A000000 / 10% 黑）的"色膜"。
+                                      它就是用户看到的"玻璃下面一块灰色小背景"：和胶囊同尺寸、圆角还差 1px，
+                                      叠在浅色玻璃上正好把整块压成中度灰。选中感现在完全由玻璃本体
+                                      （薄白 + 边缘厚度）和左侧强调蓝条承担，这层膜已经删掉。
+                                    -->
+                                    <!-- 强调蓝条长在玻璃里，跟着一起滑 -->
+                                    <Border Width="3" Height="16" CornerRadius="1.5"
+                                            HorizontalAlignment="Left" VerticalAlignment="Center"
+                                            Margin="7,0,0,0"
+                                            Background="{DynamicResource AccentFillColorDefaultBrush}" />
+                                </Grid>
+                            </Border>
+                        </Canvas>
+
+                        <!--
+                          光泽层：跟着指针走的柔光（web 上叫 sheen）。
+                          那几个开源实现都是"frost + rim + sheen"三层，sheen 是唯一
+                          不依赖背景抓取、又最能读出"这是一块玻璃"的东西。
+                          强化：主光斑 35% 白 + 一圈 18% 的过渡晕，半径加大到 0.9 ——
+                          指针走过时玻璃表面要能看见"光跟着手走"。
+                        -->
+                        <Border x:Name="NavSheen" CornerRadius="{DynamicResource NavPaneCornerRadius}"
+                                IsHitTestVisible="False" Opacity="0">
+                            <Border.Background>
+                                <RadialGradientBrush x:Name="NavSheenBrush"
+                                                     Center="0.18,0" GradientOrigin="0.18,0"
+                                                     RadiusX="0.9" RadiusY="0.9">
+                                    <GradientStop Color="#59FFFFFF" Offset="0" />
+                                    <GradientStop Color="#2EFFFFFF" Offset="0.45" />
+                                    <GradientStop Color="#00FFFFFF" Offset="1" />
+                                </RadialGradientBrush>
+                            </Border.Background>
+                        </Border>
+
+                        <DockPanel Margin="0,6,0,5">
+                            <StackPanel x:Name="AboutPanel" DockPanel.Dock="Bottom"
+                                        Margin="5,0,5,4">
+                                <Border Height="1" Margin="8,0,8,6"
+                                        Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
+                            </StackPanel>
+
+                            <ScrollViewer x:Name="NavScroll" VerticalScrollBarVisibility="Hidden"
+                                          HorizontalScrollBarVisibility="Disabled"
+                                          PanningMode="VerticalOnly" PanningDeceleration="0.001">
+                                <StackPanel x:Name="NavGroupPanel" Margin="5,0" />
+                            </ScrollViewer>
+                        </DockPanel>
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!--
+              右侧内容板：一整块大圆角「浮岛」，与左侧玻璃卡并排漂在云母上。
+              底色仍由 ApplyWindowChrome 按材质写进 ContentPane.Background
+              （云母 25% 薄白 / 亚克力极薄 / 纯色 LayerFill），这里只负责形状与落影。
+            -->
+            <Grid Grid.Column="1" Margin="2,2,14,14">
+                <!-- 落影层：与侧栏玻璃卡同一套做法（2% 黑本体 + 大模糊），字不栅格化 -->
+                <Border CornerRadius="18" Background="#05000000" IsHitTestVisible="False">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="26" ShadowDepth="6" Direction="270"
+                                          Opacity="0.38" Color="#141414" />
+                    </Border.Effect>
+                </Border>
+
+                <!--
+                  页面栈：两层，旧页留在下面往反方向整段移出、新页从反侧整段移入。
+                  0.92 倍页宽/高，中间留一点重叠 → 换页时不出现两条空白。
+                  透明度恒为 1（不做任何淡化）。
+                -->
+                <Border x:Name="ContentPane" ClipToBounds="True"
+                        CornerRadius="18" BorderThickness="1"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                        Background="{DynamicResource SolidBackgroundFillColorTertiaryBrush}">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <!--
+                          顶部子页面胶囊：只放当前左侧大项下的子页面。
+                          固定在页面之上、不随内容滚动；切页时只有下面的 PageStack 在移动。
+                        -->
+                        <Border x:Name="SubNavBar" Grid.Row="0" Height="46"
+                                Margin="36,16,36,0" Padding="4,0"
+                                CornerRadius="23"
+                                Background="{DynamicResource NavGlassBrush}"
+                                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <!-- 溢出时才出现的左右箭头：放在独立列里，不压在标签上 -->
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <Button x:Name="SubNavLeft" Grid.Column="0" Style="{StaticResource SubNavArrow}"
+                                        Visibility="Collapsed" ToolTip="向左翻"
+                                        Click="OnSubNavScrollLeft">
+                                    <fl:Icon Size="12" StrokeThickness="1.6"
+                                             Data="{StaticResource Icon.ChevronLeft}"
+                                             Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                </Button>
+
+                                <!-- 选中底片与标签滚动条同格：底片坐标是相对 SubLensCanvas 算的 -->
+                                <Grid Grid.Column="1">
+                                    <Canvas x:Name="SubLensCanvas" IsHitTestVisible="False" ClipToBounds="True">
+                                        <Border x:Name="SubLens" Width="0" Height="34"
+                                                CornerRadius="17"
+                                                Background="Transparent"
+                                                BorderThickness="0"
+                                                Visibility="Collapsed">
+                                            <Border.RenderTransform>
+                                                <TranslateTransform x:Name="SubLensShift" />
+                                            </Border.RenderTransform>
+                                            <Grid>
+                                                <!-- DX11 3D 加速玻璃层（同 NavLens：不再叠 TabSelectedBrush 色膜） -->
+                                                <dx:D3DGlassLayer x:Name="SubLensGlass" IsHitTestVisible="False"
+                                                                  Material="{DynamicResource SubGlassParams}" />
+                                            </Grid>
+                                        </Border>
+                                    </Canvas>
+
+                                    <ScrollViewer x:Name="SubNavScroll" Focusable="False"
+                                                  Background="Transparent"
+                                                  BorderThickness="0" Padding="0"
+                                                  HorizontalScrollBarVisibility="Hidden"
+                                                  VerticalScrollBarVisibility="Disabled"
+                                                  PanningMode="HorizontalOnly"
+                                                  PanningDeceleration="0.001">
+                                        <StackPanel x:Name="SubNavPanel" Orientation="Horizontal"
+                                                    VerticalAlignment="Center" />
+                                    </ScrollViewer>
+                                </Grid>
+
+                                <Button x:Name="SubNavRight" Grid.Column="2" Style="{StaticResource SubNavArrow}"
+                                        Visibility="Collapsed" ToolTip="向右翻"
+                                        Click="OnSubNavScrollRight">
+                                    <fl:Icon Size="12" StrokeThickness="1.6"
+                                             Data="{StaticResource Icon.ChevronRight}"
+                                             Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                </Button>
+                            </Grid>
+                        </Border>
+
+                        <Grid x:Name="PageStack" Grid.Row="1" ClipToBounds="True">
+
+                            <ScrollViewer x:Name="ScrollPrev" Visibility="Collapsed"
+                                          VerticalScrollBarVisibility="Auto"
+                                          HorizontalScrollBarVisibility="Disabled"
+                                          PanningMode="VerticalOnly" PanningDeceleration="0.001"
+                                          Padding="36,22,36,56">
+                                <StackPanel x:Name="PrevInner" MaxWidth="{DynamicResource ContentMaxWidth}" />
+                            </ScrollViewer>
+
+                            <ScrollViewer x:Name="ScrollCur"
+                                          VerticalScrollBarVisibility="Auto"
+                                          HorizontalScrollBarVisibility="Disabled"
+                                          PanningMode="VerticalOnly" PanningDeceleration="0.001"
+                                          Padding="36,22,36,56">
+                                <StackPanel MaxWidth="{DynamicResource ContentMaxWidth}">
+                                    <ContentControl x:Name="PageHost" HorizontalContentAlignment="Stretch" />
+                                </StackPanel>
+                            </ScrollViewer>
+
+                            <!-- 二级页（周末作息 / 假期 / 作业编辑器 …）：整页推进 + 面包屑 -->
+                            <ScrollViewer x:Name="SubScroll" Visibility="Collapsed"
+                                          VerticalScrollBarVisibility="Auto"
+                                          HorizontalScrollBarVisibility="Disabled"
+                                          PanningMode="VerticalOnly" PanningDeceleration="0.001"
+                                          Padding="36,22,36,56">
+                                <StackPanel MaxWidth="{DynamicResource ContentMaxWidth}">
+                                    <Button x:Name="SubBackButton" Style="{StaticResource SubtleButton}"
+                                            HorizontalAlignment="Left" Padding="8,4,12,4"
+                                            Margin="0,0,0,12" Click="OnSubBack">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                       FontSize="14" Text="&#xE72B;" VerticalAlignment="Center" />
+                                            <TextBlock x:Name="SubCrumb" Margin="8,0,0,0"
+                                                       FontSize="{DynamicResource FontSizeCaption}"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+                                    <ContentControl x:Name="SubHost" HorizontalContentAlignment="Stretch" />
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Grid>
+                    </Grid>
+                </Border>
+            </Grid>
+        </Grid>
+
+        <!-- 插件原生宿主等少数场合留位 -->
+        <Grid x:Name="DialogHost" Grid.RowSpan="2" Visibility="Collapsed"
+              Background="{DynamicResource SmokeBrush}" />
+
+        <!-- 窗口内确认框（替代系统 MessageBox，绝不另开窗） -->
+        <Grid x:Name="ConfirmHost" Grid.RowSpan="2" Visibility="Collapsed"
+              Background="{DynamicResource SmokeBrush}" />
+
+        <!--
+          提示条宿主：贴着窗口右下角，新的从右边滑进来、往上堆叠，5 秒后自动向右收起。
+          · 放最上层（在确认框之后），任何页面 / 浮层上都看得见；
+          · 不铺底色 —— Grid 没 Background 时不参与命中测试，只有提示条本身吃点击，
+            不会挡住底下的界面；
+          · 宽度固定，避免长文案把提示条拉成一整条横贯窗口的色带（原来就是这个样子）。
+        -->
+        <Grid x:Name="ToastHost" Grid.RowSpan="2"
+              HorizontalAlignment="Right" VerticalAlignment="Bottom"
+              Margin="0,0,18,18">
+            <StackPanel x:Name="ToastStack" Width="380" VerticalAlignment="Bottom" />
+        </Grid>
+    </Grid>
+</Window>

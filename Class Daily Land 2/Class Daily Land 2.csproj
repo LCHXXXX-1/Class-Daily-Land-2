@@ -1,0 +1,229 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+		<OutputType>WinExe</OutputType>
+		<RootNamespace>ClassDailyLand2</RootNamespace>
+		<AssemblyName>Class Daily Land 2</AssemblyName>
+		<!--
+		  版本号不在这里写：真源是 Updates\VersionInfo.cs 的 Version 常量，
+		  由仓库根的 Directory.Build.props 用正则读出来统一灌进
+		  Version / AssemblyVersion / FileVersion / InformationalVersion。
+		  以前这里写死 1.0，运行时却是 1.8.x —— 文件属性与真实版本对不上。
+		-->
+		<!-- AssemblyTitle 会写进 exe 的「文件说明」，别只写产品名：一句用途说明对启发式更友好 -->
+		<AssemblyTitle>Class Daily Land 2 - 班级课表与灵动岛</AssemblyTitle>
+		<Product>Class Daily Land 2</Product>
+		<Description>班级课表、作业与灵动岛的桌面小工具</Description>
+		<Nullable>enable</Nullable>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<UseWPF>true</UseWPF>
+		<UseWindowsForms>true</UseWindowsForms>
+		<ApplicationIcon>Resources\icon.ico</ApplicationIcon>
+		<LangVersion>latest</LangVersion>
+		<!--
+		  LiquidGlass 子工程目录已并入本工程文件夹：SDK 默认通配会把它的 .cs / .xaml 当成本工程源码
+		  一起编译（报 MC3074 标记不存在）。整棵 LiquidGlass\ 从默认项里排除，只经下面的 ProjectReference 引用。
+		-->
+		<DefaultItemExcludes>$(DefaultItemExcludes);LiquidGlass\**</DefaultItemExcludes>
+		<!--
+		  显式钉死 x64：这里全是 WPF / WinForms / P-Invoke 的 Windows 专用代码，发布的 RID 也是 win-x64。
+		  不写的话 Debug 下的 AnyCPU 产物在引用与被引用之间会报 MSB3270 架构不匹配（警告刷屏且真假难辨）。
+		-->
+		<Platforms>AnyCPU;x64</Platforms>
+		<PlatformTarget>x64</PlatformTarget>
+		<NoWarn>$(NoWarn);CA1416;CS8618</NoWarn>
+		<!-- 只要简中与英文：NuGet 包里的其余几十个语种目录既不进 Debug 输出，也不进发布包 -->
+		<SatelliteResourceLanguages>en;zh-Hans</SatelliteResourceLanguages>
+		<!--
+		  设置中心与二级浮层：原生 WPF XAML（样式与令牌在 Themes\ 下，逐条对位 ui\ 的设计）。
+		  灵动岛 / 副岛 / 主窗 / 下拉面板仍为 OnRender 自绘。
+		  界面框架只用 WPF 自身；CommunityToolkit.Mvvm 仅提供 INPC / 命令样板，不含任何控件。
+		  目标框架在每个 .csproj 中显式声明（net10.0-windows10.0.19041.0），版本号真源是 update\VersionInfo.cs。
+		-->
+	</PropertyGroup>
+
+	<!--
+	  发布形态：轻量**单目录**、framework-dependent —— 只带程序自己的 exe / dll / deps.json /
+	  runtimeconfig.json，运行库依赖目标机器上装好的 .NET 桌面运行时；不打包单文件、不自带运行库，
+	  所以也没有 IncludeNativeLibrariesForSelfExtract（那个只有单文件发布才用得上）。
+	  Debug 不受影响：照常 build / run，输出目录不多一层 win-x64。
+
+	  独立更新器（updater\ClassDailyLand2.Updater.exe）是另一个进程、单独发布并自带运行库，
+	  与这里的主程序发布形态无关，不要跟着一起改。
+	-->
+	<PropertyGroup Condition="'$(Configuration)' == 'Release'">
+		<RuntimeIdentifier>win-x64</RuntimeIdentifier>
+		<SelfContained>false</SelfContained>
+		<PublishSingleFile>false</PublishSingleFile>
+		<!-- 只定了 net10.0：允许目标机器装了更高大版本（11/12…）的桌面运行时也直接跑 -->
+		<RollForward>LatestMajor</RollForward>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<!-- WinForms 与 WPF 同用时，避免全局 using 引发歧义（用到的代码文件自带显式 using） -->
+		<Using Remove="System.Windows.Forms" />
+		<Using Remove="System.Drawing" />
+		<!-- WPF 模板默认从隐式 using 里移除了 System.IO / System.Threading，这里补回 -->
+		<Using Include="System.IO" />
+		<Using Include="System.Threading" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<Resource Include="Resources\icon.ico" />
+		<None Include="Resources\icon.ico" Link="icon.ico" CopyToOutputDirectory="PreserveNewest" />
+		<!-- 全国城市经纬度表：内嵌进程序集（不散落在输出目录） -->
+		<EmbeddedResource Include="Resources\cities.json" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<!-- 出厂默认配置：随构建复制到输出目录 settings\（仅当源文件比目标新时才覆盖） -->
+		<None Update="settings\**\*">
+			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+		</None>
+
+		<!--
+		  独立更新器是仓库里的 ClassDailyLand2.Updater 工程，框架依赖 + 单文件夹，
+		  由下面的 CopyUpdater 目标整目录拷到输出目录的 Update\ 下。
+		  updater\ 子目录只剩 1.1.0 及以前的老二进制，StageUpdater 仍会回退去那里找。
+		-->
+	</ItemGroup>
+
+	<!--
+	  把更新器**整个输出文件夹**复制到主程序的 $(OutputPath)Update\。
+
+	  ★ 更新器是"框架依赖 + 单文件夹"：exe 旁边必须有一堆 dll、Updater.deps.json、
+	    Updater.runtimeconfig.json。只拷 exe 会得到"找不到依赖"的坏更新器。
+	  ★ 构建交给下面的 ProjectReference（ReferenceOutputAssembly=false）：
+	    MSBuild 会按正常构建图 Restore + Build 它，顺序与并行都安全。
+	    以前这里用嵌套 <MSBuild Targets="Restore;Build"> 手搓，在 Build 期间跑 Restore
+	    会让 MSBuild 引擎状态错乱，典型症状就是那条含糊的
+	    "未知的生成错误：值不在预期的范围内"。
+	-->
+	<Target Name="CopyUpdater" AfterTargets="Build"
+	        Condition="Exists('$(MSBuildThisFileDirectory)..\ClassDailyLand2.Updater\ClassDailyLand2.Updater.csproj')">
+		<PropertyGroup>
+			<!-- 更新器就是本仓库的 ClassDailyLand2.Updater 工程，由下方 ProjectReference 先构建；
+			     产物取它自己的 bin（RID win-x64 写死在该工程里，Debug 也落 win-x64 子目录） -->
+		<_UpdaterOutDir>..\ClassDailyLand2.Updater\bin\$(Configuration)\net10.0-windows10.0.19041.0\win-x64</_UpdaterOutDir>
+		</PropertyGroup>
+
+		<Error Condition="!Exists('$(_UpdaterOutDir)\Updater.exe')" Text="更新器工程没有编译出 Updater.exe：$(_UpdaterOutDir) 不存在或为空。检查 ClassDailyLand2.Updater 的 ProjectReference 是否参与构建。" />
+
+		<!-- 上一版把单文件 Updater.exe 放在输出根目录：清掉，免得旧的坏更新器被优先找到 -->
+		<Delete Files="$(OutputPath)Updater.exe;$(OutputPath)Updater.dll;$(OutputPath)Updater.deps.json;$(OutputPath)Updater.runtimeconfig.json" />
+
+		<ItemGroup>
+			<!-- 递归搬，但排除 publish（历史上 publish 过就会留一大坨）与调试符号 -->
+			<_UpdaterFiles Include="$(_UpdaterOutDir)\**\*.*" Exclude="$(_UpdaterOutDir)\publish\**\*.*;$(_UpdaterOutDir)\**\*.pdb;$(_UpdaterOutDir)\**\*.xml" />
+		</ItemGroup>
+
+		<Copy SourceFiles="@(_UpdaterFiles)" DestinationFiles="@(_UpdaterFiles->'$(OutputPath)Update\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+	</Target>
+
+	<!--
+	  ★ publish 也要把更新器搬到 publish\Update\ 下。
+	  CopyUpdater 只挂 AfterTargets="Build"，拷的是 $(OutputPath)；
+	  而 dotnet publish 的产物在 $(PublishDir)（win-x64\publish\），它不会带上自定义目标拷进去的目录 ——
+	  结果就是打出来的更新包里没有 Update\，装上去的客户端「重装 / 更新」全部报
+	  "更新器准备失败：无法把 Update 目录复制到临时目录"。1.8.3 就是这么坏掉的。
+	-->
+	<Target Name="CopyUpdaterToPublish" AfterTargets="Publish"
+	        Condition="Exists('$(MSBuildThisFileDirectory)..\ClassDailyLand2.Updater\ClassDailyLand2.Updater.csproj')">
+		<PropertyGroup>
+			<_UpdaterOutDirP>..\ClassDailyLand2.Updater\bin\$(Configuration)\net10.0-windows10.0.19041.0\win-x64</_UpdaterOutDirP>
+		</PropertyGroup>
+
+		<ItemGroup>
+			<_UpdaterFilesP Include="$(_UpdaterOutDirP)\**\*.*" Exclude="$(_UpdaterOutDirP)\publish\**\*.*;$(_UpdaterOutDirP)\**\*.pdb;$(_UpdaterOutDirP)\**\*.xml" />
+		</ItemGroup>
+
+		<Copy SourceFiles="@(_UpdaterFilesP)" DestinationFiles="@(_UpdaterFilesP->'$(PublishDir)Update\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+
+		<!-- 根目录那份旧的单文件更新器清掉：代码优先找 Update\Updater.exe，留着只会误导 -->
+		<Delete Files="$(PublishDir)Updater.exe;$(PublishDir)Updater.dll;$(PublishDir)Updater.deps.json;$(PublishDir)Updater.runtimeconfig.json" />
+	</Target>
+
+	<!--
+	  卸载器以**框架依赖单文件**发布到输出根目录（一个 exe，不陪跑 dll 群）。
+	  嵌套 MSBuild 只跑 Publish 不跑 Restore：还原+构建已由 ProjectReference 在构建图里做完，
+	  Publish 只是把现成产物压成单文件，不会踩"Build 期间跑 Restore"那个引擎坑。
+
+	  ★ Condition：ClassDailyLand2.Uninstaller 目前不在 git 白名单里（.gitignore 的 /* 规则），
+	  干净克隆上没有这个工程。没有存在性守卫时整个构建直接崩；加守卫后降级为
+	  "输出目录少一个 Uninstaller.exe"（并给出明确提示），主程序照常可构建可调试。
+	-->
+	<Target Name="PublishUninstaller" AfterTargets="Build"
+	        Condition="Exists('$(MSBuildThisFileDirectory)..\ClassDailyLand2.Uninstaller\ClassDailyLand2.Uninstaller.csproj')">
+		<PropertyGroup>
+			<_UninstallerProj>$(MSBuildThisFileDirectory)..\ClassDailyLand2.Uninstaller\ClassDailyLand2.Uninstaller.csproj</_UninstallerProj>
+			<_UninstallerPublishDir>$(MSBuildThisFileDirectory)obj\UninstallerPublish\</_UninstallerPublishDir>
+		</PropertyGroup>
+
+		<MSBuild Projects="$(_UninstallerProj)" Targets="Publish" Properties="Configuration=$(Configuration);SelfContained=false;PublishSingleFile=true;PublishDir=$(_UninstallerPublishDir)" />
+
+		<Error Condition="!Exists('$(_UninstallerPublishDir)ClassDailyLand2.Uninstaller.exe')" Text="卸载器单文件发布没有产出 exe：$(_UninstallerPublishDir)" />
+
+		<Copy SourceFiles="$(_UninstallerPublishDir)ClassDailyLand2.Uninstaller.exe" DestinationFolder="$(OutputPath)" SkipUnchangedFiles="true" />
+	</Target>
+
+	<!-- 更新器工程缺失（如 Gitee 精简源码快照）：把"为什么输出目录没有 Update\ 更新器"说清楚 -->
+	<Target Name="WarnUpdaterProjectMissing" AfterTargets="Build"
+	        Condition="!Exists('$(MSBuildThisFileDirectory)..\ClassDailyLand2.Updater\ClassDailyLand2.Updater.csproj')">
+		<Message Importance="high" Text="[构建] 未找到 ClassDailyLand2.Updater 工程（目录不在磁盘上），跳过更新器复制：输出目录将没有 Update\ 更新器。" />
+	</Target>
+
+	<!-- 工程缺失时把"为什么输出目录没有卸载器"说清楚，免得排查半天 -->
+	<Target Name="WarnUninstallerProjectMissing" AfterTargets="Build"
+	        Condition="!Exists('$(MSBuildThisFileDirectory)..\ClassDailyLand2.Uninstaller\ClassDailyLand2.Uninstaller.csproj')">
+		<Message Importance="high" Text="[构建] 未找到 ClassDailyLand2.Uninstaller 工程（目录不在磁盘上），跳过卸载器发布：输出目录将没有 Uninstaller.exe。" />
+	</Target>
+
+	<!--
+	  插件开发工具（DeveloperTool）已从主程序分离：不再构建、不再拷进输出目录、不随更新包发布。
+	  它由自己的在线安装器单独安装；主程序在「开发者选项 → 前往」里检测安装并引导下载
+	  （见 App\DeveloperTool\DeveloperToolService.cs 与 Views\Dialogs\DeveloperToolSetupWindow）。
+	-->
+
+	<ItemGroup>
+		<!--
+		  更新契约（job.json / version.json 的 DTO、SemVer、路径校验、哈希、替换计划）。
+		  ★ 用源码链接而不是 ProjectReference：更新器是独立进程，靠**文件**（job.json）与主程序对话，
+		    不靠共享程序集；契约源码分别编进两边各自的程序集（更新器工程里也有一份同样的链接）。
+		-->
+		<Compile Include="..\Shared\UpdateContract\*.cs" Link="Updates\Contract\%(Filename)%(Extension)" />
+	</ItemGroup>
+
+	<ItemGroup>
+	  <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+	</ItemGroup>
+
+	<ItemGroup>
+	  <!-- 插件契约：插件作者只引用这一个程序集，宿主与插件共享同一份副本 -->
+	  <ProjectReference Include="..\ClassDailyLand2.Plugin.Abstractions\ClassDailyLand2.Plugin.Abstractions.csproj" />
+	</ItemGroup>
+
+	<ItemGroup>
+	  <!-- 更新器：只参与构建（它的 bin 由上面的 CopyUpdater 整目录搬到输出 Update\），
+	       不把更新器程序集加载进主程序进程。以前靠人手在仓库外构建再同步 updater-dist，
+	       现在回归工程依赖：主程序一构建，更新器必然同 Configuration 跟着构建。
+	       工程缺失（如 Gitee 精简源码快照）时整条引用不存在，构建降级不报错（同卸载器）。 -->
+	  <ProjectReference Include="..\ClassDailyLand2.Updater\ClassDailyLand2.Updater.csproj" ReferenceOutputAssembly="false"
+	                    Condition="Exists('..\ClassDailyLand2.Updater\ClassDailyLand2.Updater.csproj')" />
+	  <!-- 卸载器：同上，只参与构建，产物由 PublishUninstaller 以单文件发布到输出根目录。
+	       工程缺失（.gitignore 未收录时的干净克隆）则整条引用不存在，构建降级不报错。 -->
+	  <ProjectReference Include="..\ClassDailyLand2.Uninstaller\ClassDailyLand2.Uninstaller.csproj"
+	                    ReferenceOutputAssembly="false"
+	                    Condition="Exists('..\ClassDailyLand2.Uninstaller\ClassDailyLand2.Uninstaller.csproj')" />
+	</ItemGroup>
+
+  <!-- LiquidGlass：液态玻璃渲染与控件（折射着色器 + iOS 26 开关等） -->
+  <ItemGroup>
+    <ProjectReference Include="LiquidGlass\src\LiquidGlass.Core\LiquidGlass.Core.csproj" />
+    <ProjectReference Include="LiquidGlass\src\LiquidGlass.Rendering\LiquidGlass.Rendering.csproj" />
+    <ProjectReference Include="LiquidGlass\src\LiquidGlass.Rendering.Wpf\LiquidGlass.Rendering.Wpf.csproj" />
+    <ProjectReference Include="LiquidGlass\src\LiquidGlass.Controls\LiquidGlass.Controls.csproj" />
+    <ProjectReference Include="LiquidGlass\src\LiquidGlass.Rendering.DirectX\LiquidGlass.Rendering.DirectX.csproj" />
+  </ItemGroup>
+
+</Project>

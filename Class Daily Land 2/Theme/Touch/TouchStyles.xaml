@@ -1,0 +1,488 @@
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:sys="clr-namespace:System;assembly=mscorlib"
+    xmlns:t="clr-namespace:ClassDailyLand2.App.Controls.Touch">
+
+    <!-- ======================================================================
+         TouchStyles.xaml —— 触摸大屏设计系统（全新）
+         大字号 / 大点击区 / 按压反馈 / 大圆角 / 松留白。
+         画刷全部 DynamicResource 复用主题令牌 → 明暗主题与配色主题自动跟随。
+         ====================================================================== -->
+
+    <!-- ===== 大屏度量令牌 ===== -->
+    <sys:Double x:Key="TouchFontSizeBody">18</sys:Double>
+    <sys:Double x:Key="TouchFontSizeTitle">36</sys:Double>
+    <sys:Double x:Key="TouchFontSizeSection">20</sys:Double>
+    <sys:Double x:Key="TouchFontSizeCaption">15</sys:Double>
+    <sys:Double x:Key="TouchRowMinHeight">64</sys:Double>
+    <sys:Double x:Key="TouchButtonHeight">52</sys:Double>
+    <CornerRadius x:Key="TouchCardRadius">16</CornerRadius>
+    <CornerRadius x:Key="TouchControlRadius">10</CornerRadius>
+    <CornerRadius x:Key="TouchTileRadius">14</CornerRadius>
+    <CornerRadius x:Key="TouchChapterRadius">12</CornerRadius>
+    <Thickness x:Key="TouchRowPadding">20,12,20,12</Thickness>
+
+    <!-- ===== 大开关 64×36 ===== -->
+    <Style TargetType="{x:Type t:TouchToggle}">
+        <Setter Property="Width" Value="64" />
+        <Setter Property="Height" Value="36" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Focusable" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type t:TouchToggle}">
+                    <Grid Background="Transparent">
+                        <Border x:Name="Track" CornerRadius="18"
+                                Background="{DynamicResource ControlFillColorSecondaryBrush}"
+                                BorderBrush="{DynamicResource ControlStrongStrokeColorDefaultBrush}"
+                                BorderThickness="1" />
+                        <Ellipse x:Name="Knob" Width="28" Height="28"
+                                 HorizontalAlignment="Left" Margin="4,0,0,0"
+                                 Fill="{DynamicResource ControlStrongFillColorDefaultBrush}" />
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Track" Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                            <Setter TargetName="Track" Property="BorderBrush" Value="Transparent" />
+                            <Setter TargetName="Knob" Property="Fill" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+                            <Setter TargetName="Knob" Property="Margin" Value="32,0,0,0" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Knob" Property="Opacity" Value="0.85" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.4" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- ===== 大按钮 ===== -->
+    <Style TargetType="{x:Type t:TouchButton}">
+        <Setter Property="Height" Value="{DynamicResource TouchButtonHeight}" />
+        <Setter Property="MinWidth" Value="120" />
+        <Setter Property="Padding" Value="22,0" />
+        <Setter Property="FontSize" Value="{DynamicResource TouchFontSizeBody}" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type t:TouchButton}">
+                    <Border x:Name="Bd" CornerRadius="{DynamicResource TouchControlRadius}"
+                            Padding="{TemplateBinding Padding}"
+                            Background="{DynamicResource ControlFillColorSecondaryBrush}"
+                            BorderBrush="{DynamicResource ControlStrokeColorSecondaryBrush}"
+                            BorderThickness="1">
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Grid x:Name="IcoBox" Width="22" Height="22" Margin="0,0,9,0" Visibility="Visible">
+                                <Path Data="{TemplateBinding Icon}" Stretch="Uniform"
+                                      Stroke="{TemplateBinding Foreground}" StrokeThickness="1.8"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                            </Grid>
+                            <ContentPresenter VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="Icon" Value="{x:Null}">
+                            <Setter TargetName="IcoBox" Property="Visibility" Value="Collapsed" />
+                        </Trigger>
+                        <Trigger Property="Variant" Value="Accent">
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="Transparent" />
+                            <Setter Property="Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+                        </Trigger>
+                        <Trigger Property="Variant" Value="Ghost">
+                            <Setter TargetName="Bd" Property="Background" Value="Transparent" />
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="Transparent" />
+                        </Trigger>
+                        <Trigger Property="Variant" Value="Danger">
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SystemFillColorCriticalBrush}" />
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="Transparent" />
+                            <Setter Property="Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.8" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.45" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <!-- ===== 大磁贴 ===== -->
+    <Style TargetType="{x:Type t:TouchTile}">
+        <Setter Property="MinHeight" Value="104" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type t:TouchTile}">
+                    <Border x:Name="Bd" CornerRadius="{DynamicResource TouchTileRadius}"
+                            BorderThickness="1" Padding="20,18"
+                            Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" MinWidth="0" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Grid Grid.Column="0" Width="48" Height="48" VerticalAlignment="Center">
+                                <Border x:Name="TileTint" CornerRadius="{DynamicResource TouchChapterRadius}"
+                                        Background="{TemplateBinding TileColor}" Opacity="0.14" />
+                                <Path x:Name="TileIco" Data="{TemplateBinding Icon}" Stretch="Uniform"
+                                      Width="24" Height="24" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                      Stroke="{TemplateBinding TileColor}" StrokeThickness="1.8"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                            </Grid>
+                            <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
+                                <TextBlock Text="{TemplateBinding Title}"
+                                           FontSize="{DynamicResource TouchFontSizeBody}" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                <TextBlock Text="{TemplateBinding Hint}" Margin="0,3,0,0" TextWrapping="Wrap"
+                                           FontSize="{DynamicResource TouchFontSizeCaption}"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <Path Grid.Column="2" Data="M 9.6 5.4 L 16.2 12 L 9.6 18.6" Stretch="Uniform"
+                                  Width="14" Height="14" Margin="12,0,2,0" VerticalAlignment="Center"
+                                  Stroke="{DynamicResource TextFillColorTertiaryBrush}" StrokeThickness="1.6"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                        </Grid>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SolidBackgroundFillColorQuarternaryBrush}" />
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.9" />
+                        </Trigger>
+                        <Trigger Property="TileColor" Value="{x:Null}">
+                            <Setter TargetName="TileTint" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                            <Setter TargetName="TileTint" Property="Opacity" Value="1" />
+                            <Setter TargetName="TileIco" Property="Stroke" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- ===== 大设置行 ===== -->
+    <Style TargetType="{x:Type t:TouchRow}">
+        <Setter Property="MinHeight" Value="{DynamicResource TouchRowMinHeight}" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type t:TouchRow}">
+                    <Grid>
+                        <Border Height="1" VerticalAlignment="Top" Margin="20,0" IsHitTestVisible="False"
+                                Background="{DynamicResource DividerStrokeColorDefaultBrush}"
+                                Visibility="{Binding Path=(ItemsControl.AlternationIndex), RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource NotFirstRow}, FallbackValue=Collapsed}" />
+                        <Border Padding="{DynamicResource TouchRowPadding}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" MinWidth="0" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Grid x:Name="IcoChapter" Grid.Column="0" Width="36" Height="36" Margin="0,0,14,0"
+                                      VerticalAlignment="Center" Visibility="Collapsed">
+                                    <Border CornerRadius="9" Background="{TemplateBinding TileColor}" Opacity="0.14" />
+                                    <Path Data="{TemplateBinding Icon}" Stretch="Uniform" Width="19" Height="19"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center"
+                                          Stroke="{TemplateBinding TileColor}" StrokeThickness="1.7"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                </Grid>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="{TemplateBinding Title}"
+                                               FontSize="{DynamicResource TouchFontSizeBody}"
+                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                    <TextBlock Text="{TemplateBinding Hint}" Margin="0,2,0,0" TextWrapping="Wrap" MaxWidth="560"
+                                               FontSize="{DynamicResource TouchFontSizeCaption}"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                               Visibility="{Binding Hint, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource StrVis}}" />
+                                </StackPanel>
+                                <ContentPresenter Grid.Column="2" Margin="20,0,0,0"
+                                                  HorizontalAlignment="Right" VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="Icon" Value="{x:Null}">
+                            <Setter TargetName="IcoChapter" Property="Visibility" Value="Collapsed" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- ===== 大卡片 ===== -->
+    <Style TargetType="{x:Type t:TouchCard}">
+        <Setter Property="AlternationCount" Value="1000" />
+        <Setter Property="ItemsPanel">
+            <Setter.Value><ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate></Setter.Value>
+        </Setter>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type t:TouchCard}">
+                    <Border CornerRadius="{DynamicResource TouchCardRadius}" BorderThickness="1"
+                            Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                        <Grid ClipToBounds="True">
+                            <Border Height="1" VerticalAlignment="Top" Background="{DynamicResource HairlineHighlightBrush}" />
+                            <ItemsPresenter Margin="{TemplateBinding CardPadding}" />
+                        </Grid>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- ===== 大分区 ===== -->
+    <Style TargetType="{x:Type t:TouchSection}">
+        <Setter Property="Margin" Value="0,0,0,30" />
+        <Setter Property="AlternationCount" Value="1000" />
+        <Setter Property="ItemsPanel">
+            <Setter.Value><ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate></Setter.Value>
+        </Setter>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type t:TouchSection}">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="2,0,0,12">
+                            <Grid Width="30" Height="30" Margin="0,0,11,0" VerticalAlignment="Center">
+                                <Border x:Name="TileTint" CornerRadius="9" Background="{TemplateBinding TileColor}" Opacity="0.14" />
+                                <Path x:Name="TileIco" Data="{TemplateBinding Icon}" Stretch="Uniform" Width="17" Height="17"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center"
+                                      Stroke="{TemplateBinding TileColor}" StrokeThickness="1.7"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                            </Grid>
+                            <TextBlock Text="{TemplateBinding Title}" VerticalAlignment="Center"
+                                       FontSize="{DynamicResource TouchFontSizeSection}" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                        </StackPanel>
+                        <Border CornerRadius="{DynamicResource TouchCardRadius}" BorderThickness="1"
+                                Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                            <Grid ClipToBounds="True">
+                                <Border Height="1" VerticalAlignment="Top" Background="{DynamicResource HairlineHighlightBrush}" />
+                                <ItemsPresenter Margin="{TemplateBinding CardPadding}" />
+                            </Grid>
+                        </Border>
+                        <TextBlock Margin="2,10,2,0" Text="{TemplateBinding Note}" TextWrapping="Wrap"
+                                   FontSize="{DynamicResource TouchFontSizeCaption}"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                   Visibility="{Binding Note, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource StrVis}}" />
+                    </StackPanel>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="TileColor" Value="{x:Null}">
+                            <Setter TargetName="TileTint" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                            <Setter TargetName="TileTint" Property="Opacity" Value="1" />
+                            <Setter TargetName="TileIco" Property="Stroke" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- ===== 大页头 ===== -->
+    <Style TargetType="{x:Type t:TouchPageHeader}">
+        <Setter Property="Margin" Value="0,4,0,32" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type t:TouchPageHeader}">
+                    <StackPanel Orientation="Horizontal">
+                        <Grid Width="56" Height="56" VerticalAlignment="Center">
+                            <Border x:Name="TileTint" CornerRadius="16" Background="{TemplateBinding TileColor}" Opacity="0.14" />
+                            <Path x:Name="TileIco" Data="{TemplateBinding Icon}" Stretch="Uniform" Width="28" Height="28"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center"
+                                  Stroke="{TemplateBinding TileColor}" StrokeThickness="1.8"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                        </Grid>
+                        <StackPanel Margin="18,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="{TemplateBinding Title}"
+                                       FontFamily="{DynamicResource FontFamilyDisplay}"
+                                       FontSize="{DynamicResource TouchFontSizeTitle}" LineHeight="44" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                            <TextBlock Text="{TemplateBinding Lead}" Margin="0,4,0,0" TextWrapping="Wrap" MaxWidth="680"
+                                       FontSize="{DynamicResource TouchFontSizeBody}"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                       Visibility="{Binding Lead, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource StrVis}}" />
+                        </StackPanel>
+                    </StackPanel>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="TileColor" Value="{x:Null}">
+                            <Setter TargetName="TileTint" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                            <Setter TargetName="TileTint" Property="Opacity" Value="1" />
+                            <Setter TargetName="TileIco" Property="Stroke" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- ===== 大分段选择器 ===== -->
+    <Style TargetType="{x:Type t:TouchSelector}">
+        <Setter Property="ItemsPanel">
+            <Setter.Value><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></Setter.Value>
+        </Setter>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type t:TouchSelector}">
+                    <Border CornerRadius="12" Padding="4"
+                            Background="{DynamicResource SubtleFillColorSecondaryBrush}">
+                        <ItemsPresenter />
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style TargetType="{x:Type t:TouchSelectorItem}">
+        <Setter Property="Height" Value="44" />
+        <Setter Property="Padding" Value="18,0" />
+        <Setter Property="Margin" Value="2,0" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FontSize" Value="16" />
+        <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type t:TouchSelectorItem}">
+                    <Border x:Name="Bd" CornerRadius="9" Padding="{TemplateBinding Padding}" Background="Transparent">
+                        <TextBlock Text="{TemplateBinding Label}" VerticalAlignment="Center" HorizontalAlignment="Center"
+                                   FontSize="{TemplateBinding FontSize}" FontWeight="{TemplateBinding FontWeight}"
+                                   Foreground="{TemplateBinding Foreground}" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                            <Setter Property="FontWeight" Value="SemiBold" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.8" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- ===== 大数值步进器 ===== -->
+    <Style x:Key="TouchStepperButton" TargetType="RepeatButton">
+        <Setter Property="Width" Value="48" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Delay" Value="350" />
+        <Setter Property="Interval" Value="60" />
+        <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RepeatButton">
+                    <Border x:Name="Bd" Background="Transparent" CornerRadius="8">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.35" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style TargetType="{x:Type t:TouchStepper}">
+        <Setter Property="Height" Value="52" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type t:TouchStepper}">
+                    <Border CornerRadius="{DynamicResource TouchControlRadius}" BorderThickness="1"
+                            Background="{DynamicResource ControlFillColorSecondaryBrush}"
+                            BorderBrush="{DynamicResource ControlStrokeColorSecondaryBrush}">
+                        <StackPanel Orientation="Horizontal">
+                            <RepeatButton x:Name="PART_Dec" Style="{StaticResource TouchStepperButton}"
+                                          AutomationProperties.Name="减少">
+                                <Path Data="M 5 12 L 19 12" Stretch="Uniform" Width="18" Height="18"
+                                      Stroke="{DynamicResource TextFillColorPrimaryBrush}" StrokeThickness="2"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                            </RepeatButton>
+                            <TextBlock x:Name="PART_Value" MinWidth="76" VerticalAlignment="Center" TextAlignment="Center"
+                                       FontSize="{DynamicResource TouchFontSizeBody}" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                            <RepeatButton x:Name="PART_Inc" Style="{StaticResource TouchStepperButton}"
+                                          AutomationProperties.Name="增加">
+                                <Path Data="M 12 5 L 12 19 M 5 12 L 19 12" Stretch="Uniform" Width="18" Height="18"
+                                      Stroke="{DynamicResource TextFillColorPrimaryBrush}" StrokeThickness="2"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                            </RepeatButton>
+                        </StackPanel>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- ===== 大滑杆（粗轨 + 大_thumb，触摸好拖） ===== -->
+    <Style x:Key="TouchSlider" TargetType="Slider">
+        <Setter Property="MinWidth" Value="220" />
+        <Setter Property="Height" Value="44" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="IsMoveToPointEnabled" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Slider">
+                    <Grid VerticalAlignment="Center">
+                        <Border Height="8" CornerRadius="4" VerticalAlignment="Center"
+                                Background="{DynamicResource ControlStrongFillColorDefaultBrush}" />
+                        <Track x:Name="PART_Track">
+                            <Track.DecreaseRepeatButton>
+                                <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
+                                    <RepeatButton.Template>
+                                        <ControlTemplate TargetType="RepeatButton">
+                                            <Border Height="8" CornerRadius="4" VerticalAlignment="Center"
+                                                    Background="{DynamicResource AccentFillColorDefaultBrush}" />
+                                        </ControlTemplate>
+                                    </RepeatButton.Template>
+                                </RepeatButton>
+                            </Track.DecreaseRepeatButton>
+                            <Track.IncreaseRepeatButton>
+                                <RepeatButton Command="Slider.IncreaseLarge" Focusable="False">
+                                    <RepeatButton.Template>
+                                        <ControlTemplate TargetType="RepeatButton">
+                                            <Border Background="Transparent" />
+                                        </ControlTemplate>
+                                    </RepeatButton.Template>
+                                </RepeatButton>
+                            </Track.IncreaseRepeatButton>
+                            <Track.Thumb>
+                                <Thumb Width="28" Height="28" Cursor="Hand">
+                                    <Thumb.Template>
+                                        <ControlTemplate TargetType="Thumb">
+                                            <Grid>
+                                                <Ellipse Fill="{DynamicResource AccentFillColorDefaultBrush}" />
+                                                <Ellipse Width="12" Height="12" Fill="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+                                            </Grid>
+                                        </ControlTemplate>
+                                    </Thumb.Template>
+                                </Thumb>
+                            </Track.Thumb>
+                        </Track>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+</ResourceDictionary>
