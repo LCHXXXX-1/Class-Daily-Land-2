@@ -39,7 +39,7 @@ public sealed class NumberInputDialog : Window
         };
 
         var sp = new StackPanel();
-        sp.Children.Add(new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 12) });
+        sp.Children.Add(new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 12) });
         sp.Children.Add(Field(firstLabel, _first, firstValue));
         sp.Children.Add(Field(secondLabel, _second, secondValue));
 
@@ -116,7 +116,7 @@ public sealed class NumberInputDialog : Window
             Text = label,
             Tag = "label",
             VerticalAlignment = VerticalAlignment.Center,
-            FontSize = 13,
+            FontSize = 14,
         };
         box.Text = value;
         box.Height = 30;

@@ -142,7 +142,7 @@
                                 <Ellipse x:Name="Dot" Width="8" Height="8" VerticalAlignment="Center"
                                          Fill="{DynamicResource SystemFillColorAttentionBrush}" />
                                 <TextBlock x:Name="TitleText" Text="{TemplateBinding Title}"
-                                           Margin="9,0,0,0" FontSize="15" FontWeight="SemiBold"
+                                           Margin="9,0,0,0" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"
                                            VerticalAlignment="Center"
                                            Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
                             </StackPanel>
@@ -181,7 +181,7 @@
             </TextBlock>
 
             <TextBlock Text="{Binding Version}" HorizontalAlignment="Center"
-                       Margin="0,18,0,0" FontSize="16"
+                       Margin="0,18,0,0" FontSize="{DynamicResource FontSizeBody}"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
 
             <!-- 当前版本更新日志：去 GitHub Releases 看这一版的改动 -->
@@ -244,8 +244,9 @@
                 Content="给项目点个 Star"
                 ToolTip="若本工具对您有帮助，欢迎在 GitHub 仓库点 Star 支持" />
 
-        <!-- ═══════════ 详细信息 ═══════════ -->
+        <!-- ═══════════ 详细信息（可折叠，默认收起） ═══════════ -->
         <fl:SettingGroup Title="详细信息" Icon="{StaticResource Icon.Info}" TileColor="#FF0F6CBD"
+                         Collapsible="True" IsExpanded="False"
                          Margin="0,48,0,28">
             <fl:SettingRow Title="简介">
                 <TextBlock Text="一个轻量级的班级日常管理小工具" TextWrapping="Wrap" MaxWidth="420"
@@ -280,11 +281,11 @@
 
         <!-- ═══════════ 更新设置 ═══════════ -->
         <fl:SettingGroup Title="更新设置" Icon="{StaticResource Icon.Sync}" TileColor="#FF8661C5">
-            <fl:SettingRow Title="更新通道" Hint="稳定版面向日常使用；测试版可能不稳定">
+            <fl:SettingRow Title="更新通道" Hint="正式版面向日常使用；测试版可能不稳定">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <fl:SelectorBar x:Name="ChannelBar"
                                     SelectedValue="{Binding UpdateChannel, Mode=TwoWay}">
-                        <fl:SelectorItem Value="stable" Label="稳定版" />
+                        <fl:SelectorItem Value="stable" Label="正式版" />
                         <fl:SelectorItem Value="beta" Label="测试版" />
                     </fl:SelectorBar>
                     <TextBlock x:Name="ChannelHint" Margin="12,0,0,0"
@@ -292,13 +293,6 @@
                                Foreground="{DynamicResource TextFillColorTertiaryBrush}"
                                VerticalAlignment="Center" Text="" />
                 </StackPanel>
-            </fl:SettingRow>
-            <fl:SettingRow Title="更新源" Hint="两个地址都在 GitHub：自动 = 先 raw.githubusercontent，失败再换 github.com/raw">
-                <fl:SelectorBar x:Name="SourceBar"
-                                SelectedValue="{Binding UpdateSource, Mode=TwoWay}">
-                    <fl:SelectorItem Value="auto" Label="自动" />
-                    <fl:SelectorItem Value="github" Label="仅直连" />
-                </fl:SelectorBar>
             </fl:SettingRow>
         </fl:SettingGroup>
 

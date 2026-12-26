@@ -10,8 +10,8 @@
         UseLayoutRounding="True"
         Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
         Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-        FontFamily="Microsoft YaHei UI, Segoe UI"
-        FontSize="13">
+        FontFamily="{DynamicResource FontFamilyText}"
+        FontSize="{DynamicResource FontSizeBody}">
 
     <Window.Resources>
         <!-- 与编辑作业窗口保持同一套自绘按钮（不依赖设置中心的控件字典） -->
@@ -65,7 +65,7 @@
 
         <!-- 标题 -->
         <StackPanel Grid.Row="0">
-            <TextBlock Text="作业历史记录" FontSize="20" FontWeight="SemiBold" />
+            <TextBlock Text="作业历史记录" FontSize="{DynamicResource FontSizeSubtitle}" FontWeight="SemiBold" />
             <TextBlock Text="每天保存一份作业快照。选择左侧日期即可只读查看，必要时可恢复。"
                        Margin="0,4,0,0"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
@@ -106,7 +106,7 @@
                                 <StackPanel Margin="2,5">
                                     <TextBlock Text="{Binding DateText}" FontWeight="SemiBold" />
                                     <TextBlock Text="{Binding Summary}"
-                                               FontSize="11"
+                                               FontSize="{DynamicResource FontSizeCaption}"
                                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
                             </DataTemplate>

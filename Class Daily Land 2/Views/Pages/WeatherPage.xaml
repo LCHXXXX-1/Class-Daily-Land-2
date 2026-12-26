@@ -7,7 +7,7 @@
                        Icon="{StaticResource Icon.Calendar}" TileColor="#FF107C10" />
 
         <fl:SettingGroup Title="总开关" Icon="{StaticResource Icon.Shield}" TileColor="#FF0F6CBD"
-                         Note="灾害预警接管灵动岛期间，天气自动移至作业窗口显示；预警结束后恢复">
+                         Note="灾害预警期间（地震红条 / 气象预警）天气与预警会自动出现在作业窗口；气象预警以按等级上色的标签挂在作业窗口标题行的天气胶囊旁，预警结束后自动收起">
             <fl:SettingRow Title="启用天气" Hint="关闭后不再进行定位，也不再请求任何数据">
                 <fl:FluentToggle IsChecked="{Binding WeatherEnabled, Mode=TwoWay}" Label="天气" />
             </fl:SettingRow>

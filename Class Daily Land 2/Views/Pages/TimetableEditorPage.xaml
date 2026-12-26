@@ -43,7 +43,7 @@
                                Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
                     <TextBlock Text="开启后将在下方显示周末课表（按整天编排节次）；关闭则不修改周末设置"
                                Margin="0,2,0,0"
-                               FontSize="12"
+                               FontSize="{DynamicResource FontSizeCaption}"
                                TextWrapping="Wrap"
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                 </StackPanel>
@@ -116,7 +116,7 @@
                     <DataGridTemplateColumn Header="开始时" Width="62">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
-                                <ComboBox Width="48" Height="26" FontSize="12" Padding="2,0"
+                                <ComboBox Width="48" Height="26" FontSize="{DynamicResource FontSizeCaption}" Padding="2,0"
                                           VerticalAlignment="Center"
                                           VerticalContentAlignment="Center"
                                           ItemsSource="{Binding Source={x:Static pages:TimetableEditorPage.Hours}}"
@@ -127,7 +127,7 @@
                     <DataGridTemplateColumn Header="开始分" Width="62">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
-                                <ComboBox Width="48" Height="26" FontSize="12" Padding="2,0"
+                                <ComboBox Width="48" Height="26" FontSize="{DynamicResource FontSizeCaption}" Padding="2,0"
                                           VerticalAlignment="Center"
                                           VerticalContentAlignment="Center"
                                           ItemsSource="{Binding Source={x:Static pages:TimetableEditorPage.Minutes}}"
@@ -138,7 +138,7 @@
                     <DataGridTemplateColumn Header="结束时" Width="62">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
-                                <ComboBox Width="48" Height="26" FontSize="12" Padding="2,0"
+                                <ComboBox Width="48" Height="26" FontSize="{DynamicResource FontSizeCaption}" Padding="2,0"
                                           VerticalAlignment="Center"
                                           VerticalContentAlignment="Center"
                                           ItemsSource="{Binding Source={x:Static pages:TimetableEditorPage.Hours}}"
@@ -149,7 +149,7 @@
                     <DataGridTemplateColumn Header="结束分" Width="62">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
-                                <ComboBox Width="48" Height="26" FontSize="12" Padding="2,0"
+                                <ComboBox Width="48" Height="26" FontSize="{DynamicResource FontSizeCaption}" Padding="2,0"
                                           VerticalAlignment="Center"
                                           VerticalContentAlignment="Center"
                                           ItemsSource="{Binding Source={x:Static pages:TimetableEditorPage.Minutes}}"
@@ -194,7 +194,7 @@
                                Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
                     <TextBlock Text="周六、周日共用以下设置；节次按整天编排（不区分上午与下午）"
                                Margin="0,2,0,0"
-                               FontSize="12"
+                               FontSize="{DynamicResource FontSizeCaption}"
                                TextWrapping="Wrap"
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                 </StackPanel>
@@ -288,12 +288,12 @@
                                Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
                     <TextBlock Text="将先备份当前课表，再整份替换为测试表：40 分钟上课、10 分钟课间，课程名统一为「自习」，编号由系统自动生成。测试结束后点击「结束测试并恢复」。"
                                Margin="0,2,0,0"
-                               FontSize="12"
+                               FontSize="{DynamicResource FontSizeCaption}"
                                TextWrapping="Wrap"
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                     <TextBlock x:Name="TimetableTestStatus"
                                Margin="0,4,0,0"
-                               FontSize="12"
+                               FontSize="{DynamicResource FontSizeCaption}"
                                TextWrapping="Wrap"
                                Visibility="Collapsed"
                                Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
@@ -351,7 +351,7 @@
                 <TextBlock x:Name="StatusText"
                            Text=""
                            Margin="0,2,0,0"
-                           FontSize="12"
+                           FontSize="{DynamicResource FontSizeCaption}"
                            HorizontalAlignment="Center"
                            TextWrapping="Wrap"
                            Foreground="{DynamicResource TextFillColorTertiaryBrush}" />

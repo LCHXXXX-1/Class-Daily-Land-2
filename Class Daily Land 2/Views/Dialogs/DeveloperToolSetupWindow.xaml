@@ -24,7 +24,7 @@
         </Grid.RowDefinitions>
 
         <TextBlock Grid.Row="0"
-                   FontSize="18"
+                   FontSize="{DynamicResource FontSizeBodyLarge}"
                    FontWeight="SemiBold"
                    Text="下载 DeveloperTool 在线安装器" />
 
@@ -40,13 +40,13 @@
         <Grid Grid.Row="2" Margin="0,6,0,0">
             <TextBlock x:Name="SizeText"
                        HorizontalAlignment="Left"
-                       FontSize="12"
+                       FontSize="{DynamicResource FontSizeCaption}"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                        Text="0.0 MB" />
 
             <TextBlock x:Name="SpeedText"
                        HorizontalAlignment="Right"
-                       FontSize="12"
+                       FontSize="{DynamicResource FontSizeCaption}"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                        Text="0.0 MB/s" />
         </Grid>

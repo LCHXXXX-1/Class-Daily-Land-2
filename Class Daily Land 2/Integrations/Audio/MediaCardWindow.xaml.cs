@@ -21,6 +21,8 @@ public sealed partial class MediaCardWindow : Window
     int _fadeGeneration;
 
     public event Action? PlayPauseRequested;
+    public event Action? PreviousRequested;
+    public event Action? NextRequested;
 
     public MediaCardWindow()
     {
@@ -33,6 +35,8 @@ public sealed partial class MediaCardWindow : Window
         ArtistText.Foreground = Palette.IslandText;
 
         PlayButton.Click += (_, _) => PlayPauseRequested?.Invoke();
+        PrevButton.Click += (_, _) => PreviousRequested?.Invoke();
+        NextButton.Click += (_, _) => NextRequested?.Invoke();
 
         SourceInitialized += (_, _) => Interop.MakeToolWindowNoActivate(this);
         MouseEnter += (_, _) => _hold.Stop();

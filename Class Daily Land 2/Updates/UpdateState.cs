@@ -48,7 +48,7 @@ public sealed record UpdateOffer(
     string Sha256,
     long Size,
 
-    /// <summary>来自哪个地址（GitHub 的两条路径），只用于日志与失败提示。</summary>
+    /// <summary>来自哪个源（正式版 = 新域名；测试版 = Gitee 1 号 / GitHub 2 号），只用于日志与失败提示。</summary>
     string Source,
     string VersionJsonUrl,
 

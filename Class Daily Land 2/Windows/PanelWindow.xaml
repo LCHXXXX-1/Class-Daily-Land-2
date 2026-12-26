@@ -38,7 +38,7 @@
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
                             <TextBlock Height="22"
-                                       FontSize="13"
+                                       FontSize="{DynamicResource FontSizeBody}"
                                        Text="{Binding}"
                                        TextTrimming="CharacterEllipsis" />
                         </DataTemplate>

@@ -26,7 +26,7 @@ namespace ClassDailyLand2.App.Windows;
 /// <see cref="Alert"/> 是当前生效的气象预警（有的话接在天气后面，说明"为什么天气在这儿"）。
 /// </summary>
 public sealed record WeatherChip(string Text, string Code, bool IsDay, bool Animated, string Detail,
-    string? Alert = null);
+    string? Alert = null, string? AlertLevel = null, bool AlertOnly = false);
 
 /// <summary>
 /// 主窗口：无边框、贴屏幕右侧、顶部对齐。
@@ -75,6 +75,20 @@ public sealed class MainBoardWindow : Window
     };
 
     readonly TextBlock _weatherText = new() { VerticalAlignment = VerticalAlignment.Center };
+
+    /// <summary>
+    /// 气象预警小标签：接在天气后面，按预警等级上色（蓝 / 黄 / 橙 / 红）。
+    /// 以前预警只是同色文字的一部分，在标题行里毫不起眼；单独做成带底色的标签一眼就能看到。
+    /// </summary>
+    readonly Border _weatherAlertBadge = new()
+    {
+        CornerRadius = new CornerRadius(5),
+        Padding = new Thickness(5, 1, 5, 2),
+        Margin = new Thickness(6, 0, 0, 0),
+        VerticalAlignment = VerticalAlignment.Center,
+        Visibility = Visibility.Collapsed,
+    };
+    readonly TextBlock _weatherAlertText = new() { VerticalAlignment = VerticalAlignment.Center };
 
     /// <summary>天气胶囊的内容签名（没变就不重建，否则动画每秒从头播一遍）。</summary>
     string _weatherKey = "<init>";
@@ -217,6 +231,8 @@ public sealed class MainBoardWindow : Window
         _titleRow.Children.Add(_title);
         _weatherChip.Children.Add(_weatherArt);
         _weatherChip.Children.Add(_weatherText);
+        _weatherAlertBadge.Child = _weatherAlertText;
+        _weatherChip.Children.Add(_weatherAlertBadge);
         _titleRow.Children.Add(_weatherChip);
         _titleRow.Children.Add(_badgePanel);
         _stack.Children.Add(_titleRow);
@@ -420,7 +436,6 @@ public sealed class MainBoardWindow : Window
         }
     }
 
-    /// <summary>设置里改了「触屏优化」后重新落一次滑动能力（幂等，尺寸在设置窗那边处理）。</summary>
     // ————————————————————— 插件内容 —————————————————————
 
     /// <summary>
@@ -449,7 +464,7 @@ public sealed class MainBoardWindow : Window
         var key = chip is null
             ? "<none>"
             : chip.Text + "|" + chip.Code + "|" + chip.IsDay + "|" + chip.Animated + "|" +
-              chip.Detail + "|" + (chip.Alert ?? "");
+              chip.Detail + "|" + (chip.Alert ?? "") + "|" + (chip.AlertLevel ?? "") + "|" + chip.AlertOnly;
         if (key == _weatherKey) return;
         _weatherKey = key;
 
@@ -460,11 +475,30 @@ public sealed class MainBoardWindow : Window
             return;
         }
 
-        // 有气象预警时接在天气后面：这既解释了"天气为什么跑到这儿来了"，
-        // 也让扫一眼标题行就知道当前有什么警报
-        _weatherText.Text = string.IsNullOrEmpty(chip.Alert) ? chip.Text : $"{chip.Text} · {chip.Alert}";
+        // 温度文字照旧；气象预警单独放进带等级底色的标签（不再揉进同一行文字里）
+        _weatherText.Text = chip.Text;
+        _weatherText.Visibility = chip.AlertOnly || string.IsNullOrEmpty(chip.Text)
+            ? Visibility.Collapsed
+            : Visibility.Visible;
         _weatherText.FontSize = _fontSize;
         _weatherText.Foreground = BoardText;
+
+        if (!string.IsNullOrEmpty(chip.Alert))
+        {
+            var (alertFg, alertBg) = WeatherAlertColors(chip.AlertLevel);
+            _weatherAlertText.Text = chip.Alert;
+            _weatherAlertText.FontSize = Math.Max(10, _fontSize - 5);
+            _weatherAlertText.FontWeight = FontWeights.SemiBold;
+            _weatherAlertText.Foreground = alertFg;
+            _weatherAlertBadge.Background = alertBg;
+            _weatherAlertBadge.Margin = new Thickness(string.IsNullOrEmpty(chip.Text) || chip.AlertOnly ? 0 : 6, 0, 0, 0);
+            _weatherAlertBadge.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            _weatherAlertBadge.Visibility = Visibility.Collapsed;
+        }
+
         _weatherChip.ToolTip = string.IsNullOrWhiteSpace(chip.Detail)
             ? chip.Alert
             : (string.IsNullOrEmpty(chip.Alert) ? chip.Detail : chip.Alert + "\n" + chip.Detail);
@@ -568,6 +602,22 @@ public sealed class MainBoardWindow : Window
 
         // 内容变高/变矮了，窗口要跟着重新贴边
         if (IsVisible) Reposition();
+    }
+
+    /// <summary>气象预警标签配色：按蓝 / 黄 / 橙 / 红等级，深色主题用亮字、浅色主题用深字，底色取同色淡雾。</summary>
+    static (Brush Foreground, Brush Background) WeatherAlertColors(string? level)
+    {
+        var dark = Palette.IsDark;
+        var c = level switch
+        {
+            "red" => dark ? Color.FromRgb(0xFF, 0x6B, 0x5E) : Color.FromRgb(0xC4, 0x2B, 0x1C),
+            "orange" => dark ? Color.FromRgb(0xFF, 0x9F, 0x43) : Color.FromRgb(0xC2, 0x41, 0x0C),
+            "yellow" => dark ? Color.FromRgb(0xFF, 0xD6, 0x0A) : Color.FromRgb(0x8A, 0x5A, 0x00),
+            _ => dark ? Color.FromRgb(0x6C, 0xB4, 0xFF) : Color.FromRgb(0x0F, 0x6C, 0xBD),   // blue（未知等级同蓝）
+        };
+        var fg = Frozen(c);
+        var bg = Frozen(Color.FromArgb(dark ? (byte)0x30 : (byte)0x1C, c.R, c.G, c.B));
+        return (fg, bg);
     }
 
     static (Brush Foreground, Brush Background) BoardBadgeColors(BadgeTone tone)
@@ -1401,7 +1451,7 @@ public sealed class MainBoardWindow : Window
         var text = new TextBlock
         {
             Text = entry.Text,
-            FontSize = 13,
+            FontSize = 14,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(12, 0, 12, 0),
         };

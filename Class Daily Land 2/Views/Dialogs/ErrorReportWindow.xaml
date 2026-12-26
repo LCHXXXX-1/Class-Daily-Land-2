@@ -36,7 +36,7 @@
             <TextBlock x:Name="TitleText"
                        Margin="18,0,46,0"
                        VerticalAlignment="Center"
-                       FontSize="14.5"
+                       FontSize="{DynamicResource FontSizeBody}"
                        FontWeight="SemiBold"
                        TextTrimming="CharacterEllipsis"
                        Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
@@ -46,7 +46,7 @@
                     Width="40" Height="40"
                     Style="{StaticResource SubtleButton}"
                     Content="✕"
-                    FontSize="12"
+                    FontSize="{DynamicResource FontSizeCaption}"
                     Padding="0"
                     ToolTip="关闭"
                     Click="OnCloseClick" />
@@ -101,7 +101,7 @@
                      Background="Transparent"
                      Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                      FontFamily="{DynamicResource FontFamilyMono}"
-                     FontSize="11.5"
+                     FontSize="{DynamicResource FontSizeCaption}"
                      Padding="0"
                      Height="Auto"
                      MinHeight="80"

@@ -13,7 +13,7 @@ namespace ClassDailyLand2.App.Views.Dialogs;
 ///
 /// <para>插件在 <c>Initialize</c> 里用 <c>host.RegisterSettings(...)</c> 声明有哪些设置项，
 /// 这里按 <see cref="SettingsPageSpec.Fields"/> 逐项画成宿主的原生控件 ——
-/// 插件本身碰不到任何 WPF 类型，深色/浅色、触屏放大、键盘操作全都和设置中心其余页面一致。</para>
+/// 插件本身碰不到任何 WPF 类型，深色/浅色、键盘操作全都和设置中心其余页面一致。</para>
 ///
 /// <para><b>值的落点</b>：插件私有 state（<c>plugins/&lt;id&gt;/data/state.json</c>）。
 /// 保存时逐项 <c>WritePluginSetting</c>，它会落盘并触发插件的 <c>SettingChanged</c>，

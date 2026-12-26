@@ -223,6 +223,11 @@ public sealed partial class DynamicIslandWindow : Window
 
     /// <summary>点了媒体片段上的播放/暂停按钮。</summary>
     public event Action? MediaPlayPauseRequested;
+
+    /// <summary>点了媒体片段上的上一首 / 下一首。</summary>
+    public event Action? MediaPreviousRequested;
+    public event Action? MediaNextRequested;
+
     public event Action<IslandState>? IslandStateChanged;
 
     public IslandState State => _state;
@@ -290,7 +295,7 @@ public sealed partial class DynamicIslandWindow : Window
 
         Left = 0; Top = HiddenYOffset; Width = MiniW; Height = CapsuleH;
 
-        // 媒体片段上的两个热区：正文→展开卡，按钮→播放/暂停
+        // 媒体片段上的热区：正文→展开卡，三颗按钮→上一首 / 播放暂停 / 下一首
         MediaHost.MouseLeftButtonUp += (_, e) =>
         {
             MediaExpandRequested?.Invoke();
@@ -299,6 +304,16 @@ public sealed partial class DynamicIslandWindow : Window
         MediaButton.MouseLeftButtonUp += (_, e) =>
         {
             MediaPlayPauseRequested?.Invoke();
+            e.Handled = true;
+        };
+        MediaPrev.MouseLeftButtonUp += (_, e) =>
+        {
+            MediaPreviousRequested?.Invoke();
+            e.Handled = true;
+        };
+        MediaNext.MouseLeftButtonUp += (_, e) =>
+        {
+            MediaNextRequested?.Invoke();
             e.Handled = true;
         };
 
@@ -518,6 +533,9 @@ public sealed partial class DynamicIslandWindow : Window
             return;
         }
         _state = next;
+        // 状态换了以后媒体片段是否还该显示也随之改变（例如倒计时结束回到紧凑态）：
+        // 在这里补算一次，宽度和几何都在下面这一帧就对齐，不用等下一秒 tick。
+        ApplyMedia();
         ApplyBadge();                 // 状态变了徽标可见性也变，宽度必须在算几何之前定
         ApplyWidgets();
         AnimateTo(GeometryFor(next));
@@ -567,6 +585,12 @@ public sealed partial class DynamicIslandWindow : Window
                       Math.Abs(target.y - _tgtY) > 0.5 || Math.Abs(target.h - _tgtH) > 0.5;
         if (!changed) return;
 
+        // 跨度越大，动画略长一点：小幅挪动干脆利落，一次伸缩两三百像素才舒展得开。
+        // 起点取实际宽度（可能还在上一段动画中途），估出来的跨度更贴近肉眼看到的位移。
+        var curW = double.IsNaN(ActualWidth) || ActualWidth <= 0 ? _tgtW : ActualWidth;
+        var span = Math.Max(Math.Abs(target.w - curW), Math.Abs(target.w - _tgtW));
+        span = Math.Max(span, Math.Abs(target.x - _tgtX));
+
         _tgtW = target.w; _tgtH = target.h; _tgtX = target.x; _tgtY = target.y;
 
         if (!_fadeAnimation || _animDurationMs <= 1)
@@ -581,14 +605,42 @@ public sealed partial class DynamicIslandWindow : Window
             return;
         }
 
-        var ms = (int)_animDurationMs;
-        this.SlideTo(WidthProperty, target.w, ms);
-        this.SlideTo(HeightProperty, target.h, ms);
-        this.SlideTo(LeftProperty, target.x, ms);
-        this.SlideTo(TopProperty, target.y, ms);
+        // 基准时长来自设置 animation_duration_ms（默认 220ms）；跨度系数 0.85~1.6 倍。
+        // 用缓起缓停的 StretchEase（原来 EaseOutCubic 起手就是最大速度，宽跨两百多像素像被"弹出去"）。
+        var factor = Math.Clamp(0.85 + span / 520, 0.85, 1.6);
+        var ms = (int)Math.Round(_animDurationMs * factor);
+        this.SlideTo(WidthProperty, target.w, ms, StretchEase);
+        this.SlideTo(HeightProperty, target.h, ms, StretchEase);
+        this.SlideTo(LeftProperty, target.x, ms, StretchEase);
+        this.SlideTo(TopProperty, target.y, ms, StretchEase);
         // 动画进行中（含一点余量）：Update 不再往里挤 KeepTopmost 的 SetWindowPos
-        _geomAnimUntilUtc = DateTime.UtcNow.AddMilliseconds(ms + 60);
+        _geomAnimUntilUtc = DateTime.UtcNow.AddMilliseconds(ms + 80);
     }
+
+    /// <summary>
+    /// 岛伸缩用的缓动：缓起、缓停（smoothstep，t²(3−2t)）。
+    /// 两头都收一点力，胶囊加长/缩短时像被缓缓拉开再稳稳停住，不会猛地窜出去。
+    /// </summary>
+    sealed class IslandStretchEase : EasingFunctionBase
+    {
+        protected override double EaseInCore(double normalizedTime)
+        {
+            // 基类在 EasingMode=EaseOut 时算 1 − EaseInCore(1−t)；取这个形状结果正好是 t²(3−2t)
+            var u = 1 - normalizedTime;
+            return 1 - u * u * (1 + 2 * normalizedTime);
+        }
+
+        protected override Freezable CreateInstanceCore() => new IslandStretchEase();
+    }
+
+    static IEasingFunction MakeStretchEase()
+    {
+        var ease = new IslandStretchEase { EasingMode = EasingMode.EaseOut };
+        ease.Freeze();
+        return ease;
+    }
+
+    static readonly IEasingFunction StretchEase = MakeStretchEase();
 
     DateTime _geomAnimUntilUtc = DateTime.MinValue;
 
@@ -683,41 +735,228 @@ public sealed partial class DynamicIslandWindow : Window
         _badgeWidth = MeasureBadge(badge.Text);
     }
 
+    // —— 媒体片段的过渡状态 ——
+    // 上一次真正画到界面上的内容：只有变了才播「切歌」过渡，普通每秒 tick 不动它。
+    bool _mediaShown;
+    int _mediaAnimGen;               // 淡入/淡出代次：过期的 Completed 回调据此作废
+    string _mediaTitleDrawn = "";
+    string _mediaArtistDrawn = "";
+    ImageSource? _mediaArtDrawn;
+
+    /// <summary>媒体片段的最小可用宽度：封面 + 三颗按钮占掉一截后，至少还要露出几个字。</summary>
+    const double MediaMinWidth = 172;
+
     /// <summary>
     /// 画媒体片段。宽度取设置里的 audio_max_width（胶囊会跟着加长），
     /// 封面没有时只显示文字，文字太长由 TextTrimming 省略。
+    /// 片段出现/消失/切歌都带过渡：出入场淡入淡出 + 右缘滑入，换歌时文字上推淡入、封面轻弹淡入。
     /// </summary>
     void ApplyMedia()
     {
         var media = _input?.Media;
-        if (media is null || _state is IslandState.Mini or IslandState.Hidden
-            or IslandState.Alert or IslandState.Countdown)
+        var stateAllows = _state is not (IslandState.Mini or IslandState.Hidden
+            or IslandState.Alert or IslandState.Countdown);
+
+        if (!stateAllows)
         {
-            if (MediaHost.Visibility != Visibility.Collapsed)
-            {
-                MediaHost.Visibility = Visibility.Collapsed;
-                MediaArt.Source = null;
-            }
+            // 迷你/隐藏/提醒/倒计时这些状态下媒体片段本来就该让位：直接收起，不做淡出
+            HideMedia(immediate: true);
             _mediaWidth = 0;
             return;
         }
 
-        MediaTitle.Text = media.Title;
-        MediaArtist.Text = media.Artist;
-        MediaArtist.Visibility = string.IsNullOrEmpty(media.Artist) ? Visibility.Collapsed : Visibility.Visible;
+        if (media is null)
+        {
+            // 正常紧凑态下媒体消失（暂停超时/关播放器）：淡出 + 右移一点，跟胶囊缩短同拍
+            HideMedia(immediate: false);
+            _mediaWidth = 0;
+            return;
+        }
+
+        var title = media.Title ?? "";
+        var artist = media.Artist ?? "";
+
+        MediaTitle.Text = title;
+        MediaArtist.Text = artist;
+        MediaArtist.Visibility = artist.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         MediaTitle.Foreground = Palette.IslandText;
         MediaArtist.Foreground = Palette.IslandText;
         MediaGlyph.Foreground = Palette.IslandText;
+        MediaPrevGlyph.Foreground = Palette.IslandText;
+        MediaNextGlyph.Foreground = Palette.IslandText;
 
-        MediaArt.Source = media.Artwork;
-        MediaArtFrame.Visibility = media.Artwork is null ? Visibility.Collapsed : Visibility.Visible;
+        // E768 = ▶ / E769 = ⏸；状态翻转时给图标一点回弹，点下去有"手感"
+        var glyph = media.Playing ? "\uE769" : "\uE768";
+        if (MediaGlyph.Text != glyph)
+        {
+            MediaGlyph.Text = glyph;
+            PopMediaGlyph();
+        }
 
-        // E768 = ▶ / E769 = ⏸
-        MediaGlyph.Text = media.Playing ? "\uE769" : "\uE768";
+        var artwork = media.Artwork;
+        var artChanged = !ReferenceEquals(artwork, _mediaArtDrawn);
+        var textChanged = title != _mediaTitleDrawn || artist != _mediaArtistDrawn;
 
-        _mediaWidth = Math.Clamp(media.Width, 120, 400);
+        MediaArt.Source = artwork;
+        MediaArtFrame.Visibility = artwork is null ? Visibility.Collapsed : Visibility.Visible;
+
+        // 比原来多两颗按钮，宽度太窄会把歌名挤没：兜一个可用下限
+        _mediaWidth = Math.Clamp(Math.Max(media.Width, MediaMinWidth), 120, 400);
         MediaHost.Width = _mediaWidth;
+
+        if (!_mediaShown)
+        {
+            // 入场：先把新内容放好，再从右缘滑入 + 淡入（和胶囊变长同拍）
+            _mediaTitleDrawn = title;
+            _mediaArtistDrawn = artist;
+            _mediaArtDrawn = artwork;
+            ShowMedia();
+            return;
+        }
+
+        // 已经显示着：换歌（文字 / 封面变了）才做过渡；仅播放状态翻转只动图标
+        if (textChanged) TransitionMediaText();
+        if (artChanged && artwork is not null) TransitionMediaArt();
+
+        _mediaTitleDrawn = title;
+        _mediaArtistDrawn = artist;
+        _mediaArtDrawn = artwork;
+    }
+
+    /// <summary>媒体片段入场：从右侧滑进一点并淡入。</summary>
+    void ShowMedia()
+    {
+        _mediaShown = true;
+        _mediaAnimGen++;                 // 还在跑的淡出收尾醒来会发现 _mediaShown=true，自行作废
         MediaHost.Visibility = Visibility.Visible;
+
+        if (!_fadeAnimation || _animDurationMs <= 1)
+        {
+            StopMediaAnimations();
+            return;
+        }
+
+        var ms = (int)Math.Clamp(_animDurationMs + 40, 180, 320);
+        var dur = Anim.Span(ms);
+        MediaHost.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, dur)
+        {
+            EasingFunction = Anim.Ease("EaseOutCubic"),
+        });
+        MediaHostShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(14, 0, dur)
+        {
+            EasingFunction = StretchEase,
+        });
+    }
+
+    /// <summary>媒体片段退场：淡出并轻微右移；淡完再真正收起来（期间又显示则作废）。</summary>
+    void HideMedia(bool immediate)
+    {
+        var wasShown = _mediaShown || MediaHost.Visibility == Visibility.Visible;
+        if (!wasShown)
+        {
+            _mediaShown = false;
+            return;
+        }
+
+        if (immediate || !_fadeAnimation || _animDurationMs <= 1)
+        {
+            CollapseMediaNow();
+            return;
+        }
+
+        _mediaShown = false;
+        var gen = ++_mediaAnimGen;
+        var fromOpacity = MediaHost.Opacity;
+        var fromX = MediaHostShift.X;
+        var dur = Anim.Span(150);
+
+        var fade = new DoubleAnimation(fromOpacity, 0, dur) { EasingFunction = Anim.Ease("EaseOutCubic") };
+        fade.Completed += (_, _) =>
+        {
+            if (gen != _mediaAnimGen || _mediaShown) return;   // 期间又切回显示了：这次淡出作废
+            CollapseMediaNow();
+        };
+        MediaHost.BeginAnimation(OpacityProperty, fade);
+        MediaHostShift.BeginAnimation(TranslateTransform.XProperty,
+            new DoubleAnimation(fromX, 10, dur) { EasingFunction = Anim.Ease("EaseOutCubic") });
+    }
+
+    /// <summary>立刻把媒体片段收起来并清掉所有过渡动画（重进倒计时 / 重播入场前复位）。</summary>
+    void CollapseMediaNow()
+    {
+        _mediaShown = false;
+        _mediaAnimGen++;
+        StopMediaAnimations();
+        MediaHost.Visibility = Visibility.Collapsed;
+        MediaArt.Source = null;
+        _mediaTitleDrawn = "";
+        _mediaArtistDrawn = "";
+        _mediaArtDrawn = null;
+    }
+
+    /// <summary>清掉媒体片段相关的所有动画并回到基准值（Opacity=1、位移=0）。</summary>
+    void StopMediaAnimations()
+    {
+        MediaHost.BeginAnimation(OpacityProperty, null);
+        MediaHostShift.BeginAnimation(TranslateTransform.XProperty, null);
+        MediaHostShift.X = 0;
+        MediaText.BeginAnimation(OpacityProperty, null);
+        MediaTextShift.BeginAnimation(TranslateTransform.YProperty, null);
+        MediaTextShift.Y = 0;
+        MediaArtFrame.BeginAnimation(OpacityProperty, null);
+        MediaArtScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        MediaArtScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        MediaArtScale.ScaleX = MediaArtScale.ScaleY = 1;
+        MediaGlyphScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        MediaGlyphScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        MediaGlyphScale.ScaleX = MediaGlyphScale.ScaleY = 1;
+    }
+
+    /// <summary>切歌时的文字过渡：新歌名从下方轻轻推上来并淡入。</summary>
+    void TransitionMediaText()
+    {
+        if (!_fadeAnimation || _animDurationMs <= 1) return;
+        var ms = 220;
+        var dur = Anim.Span(ms);
+
+        var fade = new DoubleAnimationUsingKeyFrames { Duration = dur };
+        fade.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        fade.KeyFrames.Add(new SplineDoubleKeyFrame(1,
+            KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(ms * 0.35)), SlideInKs));
+        fade.KeyFrames.Add(new SplineDoubleKeyFrame(1, KeyTime.FromTimeSpan(dur.TimeSpan), SlideInKs));
+        MediaText.BeginAnimation(OpacityProperty, fade);
+
+        MediaTextShift.BeginAnimation(TranslateTransform.YProperty,
+            new DoubleAnimation(7, 0, dur) { EasingFunction = Anim.Ease("EaseOutCubic") });
+    }
+
+    /// <summary>换封面时的过渡：新封面淡入并从略小弹回原尺寸。</summary>
+    void TransitionMediaArt()
+    {
+        if (!_fadeAnimation || _animDurationMs <= 1) return;
+        var dur = Anim.Span(240);
+        var ease = Anim.Ease("EaseOutCubic");
+        MediaArtFrame.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, dur) { EasingFunction = ease });
+        MediaArtScale.BeginAnimation(ScaleTransform.ScaleXProperty,
+            new DoubleAnimation(0.82, 1, dur) { EasingFunction = ease });
+        MediaArtScale.BeginAnimation(ScaleTransform.ScaleYProperty,
+            new DoubleAnimation(0.82, 1, dur) { EasingFunction = ease });
+    }
+
+    /// <summary>播放/暂停图标切换时的小回弹。</summary>
+    void PopMediaGlyph()
+    {
+        if (!_fadeAnimation || _animDurationMs <= 1) return;
+        var dur = Anim.Span(190);
+        var pop = new DoubleAnimationUsingKeyFrames { Duration = dur };
+        pop.KeyFrames.Add(new LinearDoubleKeyFrame(0.72, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(55))));
+        pop.KeyFrames.Add(new EasingDoubleKeyFrame(1, KeyTime.FromTimeSpan(dur.TimeSpan))
+        {
+            EasingFunction = Anim.Ease("EaseOutCubic"),
+        });
+        MediaGlyphScale.BeginAnimation(ScaleTransform.ScaleXProperty, pop);
+        MediaGlyphScale.BeginAnimation(ScaleTransform.ScaleYProperty,
+            (DoubleAnimationUsingKeyFrames)pop.Clone());
     }
 
     double MeasureBadge(string text)
@@ -1367,8 +1606,8 @@ public sealed partial class DynamicIslandWindow : Window
         _widgetSig = "";
         _widgetZoneWidth = 0;
 
-        MediaHost.Visibility = Visibility.Collapsed;
-        MediaArt.Source = null;
+        // 媒体片段让位：连同过渡动画/记录一起清掉，等回到紧凑态再重新淡入
+        CollapseMediaNow();
         _mediaWidth = 0;
 
         PluginBadgeHost.Visibility = Visibility.Collapsed;

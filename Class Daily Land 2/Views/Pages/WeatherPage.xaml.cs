@@ -294,7 +294,7 @@ public partial class WeatherPage : UserControl
         var caption = new TextBlock
         {
             Text = label,
-            FontSize = 11,
+            FontSize = 12,
             HorizontalAlignment = HorizontalAlignment.Center,
             Margin = new Thickness(0, 6, 0, 0),
         };

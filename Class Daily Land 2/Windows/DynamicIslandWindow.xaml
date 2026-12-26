@@ -14,6 +14,22 @@
         UseLayoutRounding="True"
         TextOptions.TextFormattingMode="Display">
 
+    <Window.Resources>
+        <!-- 媒体片段上的圆形图标按钮（上一首 / 播放暂停 / 下一首）：平时透明，悬停才浮出底色 -->
+        <Style x:Key="IslandIconButton" TargetType="Border">
+            <Setter Property="Width" Value="22" />
+            <Setter Property="Height" Value="22" />
+            <Setter Property="CornerRadius" Value="11" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Background" Value="Transparent" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#26FFFFFF" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Resources>
+
     <!--
       主岛（原生化）：视觉树全是原生元素 ——
         Border            胶囊底（圆角 = 高度/2，代码里随高度同步）
@@ -98,8 +114,9 @@
                     Visibility="Collapsed" />
 
         <!--
-          媒体片段（内置音频集成）：封面 + 歌名/歌手 + 播放暂停。
+          媒体片段（内置音频集成）：封面 + 歌名/歌手 + 上一首/播放暂停/下一首。
           贴胶囊右端，宽度由设置里的 audio_max_width 决定，胶囊会相应加长。
+          MediaHostShift 做入场/退场的横向滑入；MediaTextShift/MediaArtScale 做切歌时的过渡。
         -->
         <Border x:Name="MediaHost"
                 HorizontalAlignment="Right" VerticalAlignment="Center"
@@ -107,7 +124,10 @@
                 Background="#1FFFFFFF"
                 Visibility="Collapsed"
                 Cursor="Hand">
-            <!-- 三列：封面 | 文字（占满剩余）| 播放按钮贴右端 -->
+            <Border.RenderTransform>
+                <TranslateTransform x:Name="MediaHostShift" />
+            </Border.RenderTransform>
+            <!-- 三列：封面 | 文字（占满剩余）| 上一首 / 播放暂停 / 下一首 -->
             <Grid VerticalAlignment="Center">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -117,24 +137,51 @@
 
                 <Border x:Name="MediaArtFrame" Grid.Column="0" Width="24" Height="24"
                         CornerRadius="5" ClipToBounds="True" Background="#22FFFFFF"
+                        RenderTransformOrigin="0.5,0.5"
                         Visibility="Collapsed">
+                    <Border.RenderTransform>
+                        <ScaleTransform x:Name="MediaArtScale" />
+                    </Border.RenderTransform>
                     <Image x:Name="MediaArt" Stretch="UniformToFill" />
                 </Border>
 
-                <StackPanel x:Name="MediaText" Grid.Column="1" Margin="6,0,6,0" VerticalAlignment="Center">
+                <StackPanel x:Name="MediaText" Grid.Column="1" Margin="6,0,4,0" VerticalAlignment="Center">
+                    <StackPanel.RenderTransform>
+                        <TranslateTransform x:Name="MediaTextShift" />
+                    </StackPanel.RenderTransform>
                     <TextBlock x:Name="MediaTitle" FontSize="11.5"
                                TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                     <TextBlock x:Name="MediaArtist" FontSize="10" Opacity="0.62"
                                TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                 </StackPanel>
 
-                <Border x:Name="MediaButton" Grid.Column="2" Width="22" Height="22" CornerRadius="11"
-                        Background="#22FFFFFF" Cursor="Hand">
-                    <TextBlock x:Name="MediaGlyph" FontSize="10"
-                               FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                               HorizontalAlignment="Center" VerticalAlignment="Center"
-                               Text="&#xE768;" />
-                </Border>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border x:Name="MediaPrev" Style="{StaticResource IslandIconButton}" ToolTip="上一首">
+                        <!-- Segoe Fluent Icons：E892 = 上一首 -->
+                        <TextBlock x:Name="MediaPrevGlyph" FontSize="9"
+                                   FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   Text="&#xE892;" />
+                    </Border>
+                    <Border x:Name="MediaButton" Style="{StaticResource IslandIconButton}" Margin="1,0,1,0" ToolTip="播放 / 暂停">
+                        <TextBlock x:Name="MediaGlyph" FontSize="10"
+                                   FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   RenderTransformOrigin="0.5,0.5"
+                                   Text="&#xE768;">
+                            <TextBlock.RenderTransform>
+                                <ScaleTransform x:Name="MediaGlyphScale" />
+                            </TextBlock.RenderTransform>
+                        </TextBlock>
+                    </Border>
+                    <Border x:Name="MediaNext" Style="{StaticResource IslandIconButton}" ToolTip="下一首">
+                        <!-- Segoe Fluent Icons：E893 = 下一首 -->
+                        <TextBlock x:Name="MediaNextGlyph" FontSize="9"
+                                   FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   Text="&#xE893;" />
+                    </Border>
+                </StackPanel>
             </Grid>
         </Border>
 

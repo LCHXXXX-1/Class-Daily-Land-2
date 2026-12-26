@@ -1075,7 +1075,8 @@ public sealed class DisasterService : IDisposable
         return WeatherMutedByClass(level, _isInClass())
             ? $"已注入「{signal}{QuakeCalc.LevelWord(level)}预警」，但当前在上课中，低于橙色的气象预警会被静默 —— " +
               "换成橙色/红色才看得到"
-            : $"已注入「{signal}{QuakeCalc.LevelWord(level)}预警」：灵动岛已被预警接管，天气应已移至作业窗口并附带预警内容";
+            : $"已注入「{signal}{QuakeCalc.LevelWord(level)}预警」：作业窗口标题行的天气胶囊旁会出现对应颜色的预警标签" +
+              "（天气显示位置选的是「作业窗口」时，温度会一起显示）";
     }
 
     public void ClearDrill()
@@ -1101,6 +1102,13 @@ public sealed class DisasterService : IDisposable
     /// </summary>
     public string? WeatherWarningText =>
         Enabled && _weatherFocus is { } w ? $"{w.Signal}{QuakeCalc.LevelWord(w.Level)}预警" : null;
+
+    /// <summary>
+    /// 当前生效气象预警的等级（"red" / "orange" / "yellow" / "blue"）；没有就 null。
+    /// 主窗天气胶囊旁的预警标签按它上色 —— 光靠一行同色小字不够醒目。
+    /// </summary>
+    public string? WeatherWarningLevel =>
+        Enabled && _weatherFocus is { } w ? w.Level : null;
 
     /// <summary>设置页的状态说明（多行）。</summary>
     public string StatusText

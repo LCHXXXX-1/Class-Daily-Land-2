@@ -357,12 +357,39 @@ public class SettingGroup : ItemsControl
     public static readonly DependencyProperty CardPaddingProperty = DependencyProperty.Register(
         nameof(CardPadding), typeof(Thickness), typeof(SettingGroup), new PropertyMetadata(new Thickness()));
 
+    /// <summary>是否可折叠：为 true 时标题栏可点击展开/收起卡片内容。</summary>
+    public static readonly DependencyProperty CollapsibleProperty = DependencyProperty.Register(
+        nameof(Collapsible), typeof(bool), typeof(SettingGroup), new PropertyMetadata(false));
+
+    /// <summary>折叠状态（仅 Collapsible=true 时生效；默认展开）。</summary>
+    public static readonly DependencyProperty IsExpandedProperty = DependencyProperty.Register(
+        nameof(IsExpanded), typeof(bool), typeof(SettingGroup), new PropertyMetadata(true));
+
     public string Title { get => (string)GetValue(TitleProperty); set => SetValue(TitleProperty, value); }
     public Geometry? Icon { get => (Geometry?)GetValue(IconProperty); set => SetValue(IconProperty, value); }
     public Brush? TileColor { get => (Brush?)GetValue(TileColorProperty); set => SetValue(TileColorProperty, value); }
     public string Note { get => (string)GetValue(NoteProperty); set => SetValue(NoteProperty, value); }
     public bool IsSection { get => (bool)GetValue(IsSectionProperty); set => SetValue(IsSectionProperty, value); }
     public Thickness CardPadding { get => (Thickness)GetValue(CardPaddingProperty); set => SetValue(CardPaddingProperty, value); }
+    public bool Collapsible { get => (bool)GetValue(CollapsibleProperty); set => SetValue(CollapsibleProperty, value); }
+    public bool IsExpanded { get => (bool)GetValue(IsExpandedProperty); set => SetValue(IsExpandedProperty, value); }
+
+    FrameworkElement? _header;
+
+    public override void OnApplyTemplate()
+    {
+        base.OnApplyTemplate();
+        if (_header is not null) _header.MouseLeftButtonUp -= OnHeaderClick;
+        _header = GetTemplateChild("Header") as FrameworkElement;
+        if (_header is not null) _header.MouseLeftButtonUp += OnHeaderClick;
+    }
+
+    void OnHeaderClick(object sender, MouseButtonEventArgs e)
+    {
+        if (!Collapsible) return;
+        SetCurrentValue(IsExpandedProperty, !IsExpanded);
+        e.Handled = true;
+    }
 }
 
 /// <summary>

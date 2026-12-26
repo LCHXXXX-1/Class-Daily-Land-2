@@ -8,7 +8,7 @@ using System.Text.Json;
 namespace ClassDailyLand2.App.Updates;
 
 /// <summary>
-/// 远端 <c>version.json</c> 的取数：双地址（raw 主 / github.com 备）+ 破缓存。
+/// 远端 <c>version.json</c> 的取数：按通道排好的地址列表逐个试（正式版 = 新域名；测试版 = Gitee → GitHub）+ 破缓存。
 ///
 /// 为什么要破缓存：GitHub 的 <c>raw/</c> 走 CDN，发布后一段时间内还会吐旧文件，
 /// 用户点了检查却看不到新版本，会以为功能坏了。加 <c>?t=&lt;unix&gt;</c> + <c>no-cache</c>
@@ -208,6 +208,8 @@ public static class UpdateSources
         if (string.IsNullOrWhiteSpace(url)) return "未知源";
         if (url.Contains("raw.githubusercontent.com", StringComparison.OrdinalIgnoreCase)) return "GitHub";
         if (url.Contains("github.com", StringComparison.OrdinalIgnoreCase)) return "GitHub";
+        if (url.Contains("gitee.com", StringComparison.OrdinalIgnoreCase)) return "Gitee";
+        if (url.Contains("update.class-daily-land.de5.net", StringComparison.OrdinalIgnoreCase)) return "正式版更新服务器";
         try
         {
             return new Uri(url).Host;

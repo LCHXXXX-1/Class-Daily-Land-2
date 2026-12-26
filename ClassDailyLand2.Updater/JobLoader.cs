@@ -49,6 +49,9 @@ internal static class JobLoader
             if (!JobGuard.Validate(job, out error))
                 return null;
 
+            // ★ 校验通过时 Validate 会把 error 写成 ""（不是 null）。不清回 null，Program 会把它
+            //   原样当成 loadError 传给界面，界面判 `_loadError is not null` → 误报「无法开始更新：」。
+            error = null;
             return job;
         }
 
@@ -102,6 +105,7 @@ internal static class JobLoader
         if (!JobGuard.Validate(synthesized, out error))
             return null;
 
+        error = null;   // 同 --job 路径：校验通过时 out error 是 ""，必须清回 null
         return synthesized;
     }
 }

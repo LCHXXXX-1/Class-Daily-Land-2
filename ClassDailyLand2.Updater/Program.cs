@@ -158,6 +158,9 @@ internal static class Program
     {
         Directory.CreateDirectory(job.Paths.WorkDir);
 
+        // 下载 / 校验阶段允许用户取消（失败或取消后点「重试」再跑一遍时也要先恢复成可取消）
+        ui.SetCancelable(true);
+
         // ① 先把路径钉死：--target 必须是安装目录，绝不能是 %Temp% / 更新器工作目录。
         if (!IsSafeInstallTarget(job.App.InstallDir, job.Paths.WorkDir, out var targetError))
             return Fail(job, log, ui, UpdateExitCode.BadJob, targetError);
@@ -193,6 +196,12 @@ internal static class Program
         {
             log.Write("任务没有提供 sha256，跳过校验");
         }
+
+        // ★ 下载与校验都过了，下面就要关主程序、解压、替换 —— 从这里起**不允许取消**。
+        //   半路停在替换中间 = 程序目录残缺。所以先把还没处理的取消请求在这里结掉，
+        //   再让界面锁掉 ✕（此后界面不会再 Cancel 这个 ct）。
+        ct.ThrowIfCancellationRequested();
+        ui.SetCancelable(false);
 
         // ③ 关掉主程序：从这里开始独占程序目录里的文件（解压与替换是同一批文件）
         ui.DownloadFinished();

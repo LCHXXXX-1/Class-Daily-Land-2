@@ -241,6 +241,16 @@ public sealed class AppController
         Settings.Load();
         Log.Step("启动", $"设置加载完成（被修正 {Settings.RepairedKeys.Count} 项）", sw.ElapsedMilliseconds);
 
+        // 开机自启以注册表为准：安装器按安装界面的「开机自动启动」勾选写了/删了 HKCU\...\Run，
+        // 这里把设置项对齐成真实状态，设置页开关才不会和系统里的实际行为相反。
+        // 不一致才写（写盘一次），一致时不碰 settings.json。
+        var startupInRegistry = StartupManager.IsEnabled();
+        if (Settings.Bool("start_with_windows") != startupInRegistry)
+        {
+            Settings.Set("start_with_windows", startupInRegistry, broadcast: false);
+            Log.Step("启动", $"开机自启设置按注册表实际情况对齐为 {(startupInRegistry ? "开" : "关")}");
+        }
+
         // 内存日志上限（500~3000）跟着设置走，用户在日志页改完立刻生效
         Log.Capacity = Settings.Int("log_max_lines");
         Log.Step("启动", $"日志上限 {Log.Capacity} 行");
@@ -368,7 +378,7 @@ public sealed class AppController
 
         if (Paths.UsedFallback) Tray?.Balloon("数据目录已回退", Paths.FallbackNotice ?? "");
 
-        // 启动自动检查更新：受「设置 → 通用 → 启动时检查更新」控制（该项默认关）。
+        // 启动自动检查更新：受「设置 → 通用 → 启动时检查更新」控制（该项默认开）。
         // 关掉时启动阶段完全不连网，也不弹窗；手动「检查更新」照常可用。
         if (Settings.Bool("check_update_on_startup")) StartAutoUpdateCheck();
     }
@@ -488,7 +498,12 @@ public sealed class AppController
         Island.Clicked += OnIslandClicked;
         Island.PullDownRequested += OnIslandPullDown;
         Island.MediaPlayPauseRequested += () => Audio.TogglePlayPause();
+        Island.MediaPreviousRequested += () => Audio.SkipPrevious();
+        Island.MediaNextRequested += () => Audio.SkipNext();
         Island.MediaExpandRequested += ToggleMediaCard;
+
+        // 媒体状态一变（暂停/切歌/封面晚到）立刻推一次界面，不必干等下一秒 tick
+        Audio.Changed += OnAudioChanged;
 
         Main.PrevDutyRequested += () => { Duty.Prev(); Tick(); };
         Main.NextDutyRequested += () => { Duty.Next(); Tick(); };
@@ -769,9 +784,26 @@ public sealed class AppController
         Main.WeatherProvider = () =>
         {
             if (!WeatherOnBoard) return null;
-            if (Weather is not { } w || w.Snapshot is not { } s) return null;
-            return new WeatherChip($"{s.TempText} {s.Text}", s.Code.ToString(), s.IsDay, w.Animations,
-                string.Join("\n", s.Lines), Disaster?.WeatherWarningText);
+            var w = Weather!;
+            var s = w.Snapshot;
+            var alert = Disaster?.WeatherWarningText;
+            var alertLevel = Disaster?.WeatherWarningLevel;
+
+            // 选了灵动岛、只因气象预警才出现在作业窗口：岛上天气还在原地显示，
+            // 这里就别重复一遍温度了，只挂预警标签（地震红条接管时天气确实被挤走，照常显示温度）。
+            // 没拿到天气实况但有预警时也只剩预警可显示。
+            var alertOnly = s is null ||
+                            (w.ShowOn == "island" && alert is not null && Disaster?.Emergency is null);
+            if (alertOnly && alert is null) return null;
+            if (!alertOnly && s is null) return null;
+
+            return new WeatherChip(
+                alertOnly ? "" : $"{s!.TempText} {s.Text}",
+                s?.Code.ToString() ?? "3",
+                s?.IsDay ?? true,
+                w.Animations,
+                s is null ? "" : string.Join("\n", s.Lines),
+                alert, alertLevel, alertOnly);
         };
         // 徽标是单值位：只留给插件（天气已经有自己的胶囊了，再挂一个就重复）
         Main.BoardBadgeProvider = () => Plugins.Registry.BoardBadgeValue();
@@ -1034,11 +1066,24 @@ public sealed class AppController
         Now: DateTime.Now.AddSeconds(Schedule.OffsetSeconds));
 
     /// <summary>
-    /// 天气该不该出现在**作业窗口**：选了主窗；或选了灵动岛但正被灾害预警接管 ——
-    /// 红条独占胶囊时天气小部件让位，天气挤到作业窗口去，预警过去再回来。
+    /// 天气该不该出现在**作业窗口**的标题行。
+    /// 平时只有「显示位置 = 作业窗口」才出现；以下情况也会挤上来：
+    /// ① 灾害接管灵动岛（地震红条）时天气小部件让位，天气挤到作业窗口；
+    /// ② 有气象预警时（v4 取消副岛后预警没别处显示）把预警挂到作业窗口的天气胶囊旁；
+    /// ③ 天气本身没开 / 没实况，但气象预警仍在 —— 预警总得有地方显示。
+    /// 「显示位置 = 不显示」时尊重用户选择，不出现。
     /// </summary>
-    bool WeatherOnBoard => Weather is { } w && w.Enabled && w.Snapshot is not null &&
-                           (w.ShowOn == "main" || (w.ShowOn == "island" && Disaster?.Emergency is not null));
+    bool WeatherOnBoard
+    {
+        get
+        {
+            if (Weather is not { } w || !w.Enabled) return false;
+            if (w.ShowOn == "off") return false;
+            if (w.Snapshot is not null && w.ShowOn == "main") return true;
+            if (Disaster?.Emergency is not null) return true;
+            return Disaster?.WeatherWarningText is not null;
+        }
+    }
 
     /// <summary>
     /// 组装岛小部件区（v4）：天气（独立开关，恒排最前）+ 用户添加的小部件
@@ -1209,9 +1254,40 @@ public sealed class AppController
             var audio = Audio!;
             card = new MediaCardWindow();
             card.PlayPauseRequested += () => audio.TogglePlayPause();
+            card.PreviousRequested += () => audio.SkipPrevious();
+            card.NextRequested += () => audio.SkipNext();
             _mediaCard = card;
         }
         card.Present(media, island.RightEdgeDip, island.TopDip + island.HeightDip);
+    }
+
+    /// <summary>媒体服务回调（线程池线程）：切回 UI 线程刷新媒体片段。</summary>
+    void OnAudioChanged()
+    {
+        if (App.Dispatcher.CheckAccess()) RefreshMediaNow();
+        else App.Dispatcher.BeginInvoke(RefreshMediaNow);
+    }
+
+    /// <summary>
+    /// 媒体有变化（播放/暂停、切歌、封面晚到）：拿上一次 tick 的输入模板只换 <c>Media</c> 推给岛，
+    /// 展开卡也顺手更新。比等下一秒 tick 快得多，按钮点下去按钮图标/封面立刻就跟上。
+    /// </summary>
+    void RefreshMediaNow()
+    {
+        if (IsEnding || Island is null) return;
+        var media = Audio?.Display;
+
+        if (_demoInput is not null && Island.IsVisible)
+        {
+            _demoInput = _demoInput with { Media = media };
+            Island.Update(_demoInput);
+        }
+
+        if (_mediaCard is { IsVisible: true })
+        {
+            if (media is null) _mediaCard.Dismiss();
+            else _mediaCard.Update(media);
+        }
     }
 
     /// <summary>宿主侧的"打开目录"（插件只能打开程序目录内部，校验在 PluginHostContext）。</summary>
@@ -1775,6 +1851,7 @@ public sealed class AppController
         Log?.Step("退出", "开始收尾：停止定时器 / 关闭插件 / 释放托盘");
 
         _tick.Stop();
+        if (Audio is not null) Audio.Changed -= OnAudioChanged;
         // 演示计时器是 33ms 的：不停掉的话，退出期间它还在逐帧改岛和目标，拖住 GC 与插件卸载
         try { _demoTimer?.Stop(); }
         catch { /* 退出路径不抛 */ }

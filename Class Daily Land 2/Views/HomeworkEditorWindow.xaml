@@ -12,8 +12,8 @@
         UseLayoutRounding="True"
         Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
         Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-        FontFamily="Microsoft YaHei UI, Segoe UI"
-        FontSize="13">
+        FontFamily="{DynamicResource FontFamilyText}"
+        FontSize="{DynamicResource FontSizeBody}">
 
     <shell:WindowChrome.WindowChrome>
         <!-- 同设置窗：玻璃帧铺满（云母/亚克力透出来），40px 区域由 Chrome 负责拖动 -->
@@ -204,7 +204,7 @@
                 <TextBlock x:Name="DueHint"
                            Margin="10,0,0,0"
                            VerticalAlignment="Center"
-                           FontSize="11.5"
+                           FontSize="{DynamicResource FontSizeCaption}"
                            TextTrimming="CharacterEllipsis"
                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
             </StackPanel>
@@ -272,7 +272,7 @@
                                     <!-- 分组标题 + 全部清除 -->
                                     <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                                         <TextBlock Text="{Binding Title}"
-                                                   FontSize="15"
+                                                   FontSize="{DynamicResource FontSizeBody}"
                                                    FontWeight="SemiBold"
                                                    VerticalAlignment="Center" />
                                         <Button Content="全部清除"
@@ -309,7 +309,7 @@
                                                     <!-- 提交时间的截止小字（没有就自动 0 宽） -->
                                                     <TextBlock Grid.Column="2"
                                                                Text="{Binding Hint}"
-                                                               FontSize="11.5"
+                                                               FontSize="{DynamicResource FontSizeCaption}"
                                                                Margin="0,0,12,0"
                                                                VerticalAlignment="Center"
                                                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" />

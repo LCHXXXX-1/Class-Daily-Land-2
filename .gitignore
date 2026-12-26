@@ -16,7 +16,6 @@
 # —— 放行的目录 ——
 !Class Daily Land 2/
 !ClassDailyLand2.Updater/
-!LiquidGlass/
 !ClassDailyLand2.Plugin.Abstractions/
 !Shared/
 !samples/

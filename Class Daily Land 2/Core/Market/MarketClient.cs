@@ -202,6 +202,7 @@ public static class MarketClient
     public static string SourceName(string url)
     {
         if (string.IsNullOrWhiteSpace(url)) return "未知源";
+        if (url.Contains("gitee.com", StringComparison.OrdinalIgnoreCase)) return "Gitee";
         if (url.Contains("raw.githubusercontent.com", StringComparison.OrdinalIgnoreCase)) return "GitHub";
         if (url.Contains("github.com", StringComparison.OrdinalIgnoreCase)) return "GitHub";
         if (url.Contains("githubusercontent.com", StringComparison.OrdinalIgnoreCase)) return "GitHub";

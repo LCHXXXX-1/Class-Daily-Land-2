@@ -58,7 +58,24 @@ public sealed class SmtcBridge : IDisposable
     DateTime _retryAtUtc = DateTime.MinValue;
 
     /// <summary>当前曲目的 "标题|歌手"：变了才换封面、换序号。</summary>
-    string _lastKey = "";
+    volatile string _lastKey = "";
+
+    /// <summary>
+    /// 当前已经成功写上封面的曲目 key。空串 = 当前这首的封面还没拿到。
+    /// 换歌时播放器通常先报标题/歌手，缩略图要过几百毫秒才挂上会话 ——
+    /// 所以不能只在 key 变化的那一次取图，没拿到就要在后续采样 / 短重试里继续取。
+    /// </summary>
+    volatile string _artKey = "";
+
+    /// <summary>短重试链已经跑完仍没有封面的 key：免得无图歌曲每次暂停/播放都再排一轮。</summary>
+    volatile string _artGaveUpKey = "";
+
+    /// <summary>封面短重试链是否已在跑（0/1，Interlocked）。</summary>
+    int _artRetryScheduled;
+
+    /// <summary>换歌后封面还没就绪时的重试间隔（毫秒）：覆盖播放器把缩略图挂上会话的那段时间。</summary>
+    static readonly int[] ArtRetryDelaysMs = { 150, 300, 600, 1200, 2000 };
+
     int _revision;
 
     /// <summary>采样串行化：事件可能连发（换歌与播放状态同时变），重叠会写两次封面。</summary>
@@ -144,6 +161,10 @@ public sealed class SmtcBridge : IDisposable
 
         _running = false;
         _generation++;              // 让在途初始化作废
+        // 重启后对同一首歌也重新校验一次封面（封面文件被清掉 / 没拿到时能自愈）
+        _artKey = "";
+        _artGaveUpKey = "";
+        Interlocked.Exchange(ref _artRetryScheduled, 0);
         DetachSession();
 
         if (_manager is not null)
@@ -254,6 +275,7 @@ public sealed class SmtcBridge : IDisposable
         string title;
         string artist;
         var playing = false;
+        string key;
 
         try
         {
@@ -265,18 +287,34 @@ public sealed class SmtcBridge : IDisposable
             playing = playback?.PlaybackStatus
                       == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
 
-            // 换歌才换封面：同一首暂停/播放不重复读缩略图
-            var key = title + "|" + artist;
+            key = title + "|" + artist;
             var keyChanged = key != _lastKey;
+
             if (keyChanged)
             {
-                // ★ 顺序不能反：先把封面读出来写进文件，再换序号、再回调。
-                //   反过来（先换序号）会有一瞬间"新序号 + 旧封面"，宿主按序号缓存之后
-                //   这一首就再也不会重新加载封面了。
-                var art = await ReadThumbnailAsync(props).ConfigureAwait(false);
-                WriteArt(art);
+                // 换歌：旧封面先作废（不然新歌会配上一首的图），序号换一个新的让界面立刻放下旧图；
+                // 新封面拿到后会再换一次序号。
                 _lastKey = key;
+                _artKey = "";
+                _artGaveUpKey = "";
+                WriteArt(null);
                 _revision = NewRevision();
+            }
+
+            // ★ 封面不能只在"key 变了的那一次"取：切歌瞬间播放器往往先更新标题/歌手，
+            //   props.Thumbnail 还是 null（或流还是空的），几百毫秒后才挂上缩略图。
+            //   以前把 key 记下就不再取 —— 表现就是「第一首有封面，后面全没有」。
+            //   现在只要这首的封面还没拿到（_artKey != key），每次采样都再试；
+            //   写盘成功之后才标记 _artKey 并换序号（宿主按序号缓存，顺序不能反）。
+            if (title.Length > 0 && !string.Equals(_artKey, key, StringComparison.Ordinal))
+            {
+                var art = await ReadThumbnailAsync(props).ConfigureAwait(false);
+                if (art is { Length: > 0 } && WriteArt(art))
+                {
+                    _artKey = key;
+                    _revision = NewRevision();
+                    _log.Trace($"[媒体] 封面已更新：{title}（{art.Length} 字节，revision {_revision}）");
+                }
             }
         }
         catch (Exception ex)
@@ -288,13 +326,61 @@ public sealed class SmtcBridge : IDisposable
         }
 
         Publish(title, artist, playing);
+
+        // 封面还没着落：隔一会儿再取（播放器把缩略图挂上后不一定还会发事件）
+        if (title.Length > 0
+            && !string.Equals(_artKey, key, StringComparison.Ordinal)
+            && !string.Equals(_artGaveUpKey, key, StringComparison.Ordinal))
+            ScheduleArtRetry(key);
+    }
+
+    /// <summary>
+    /// 封面短重试链：换歌后的一小段时间里反复触发采样，直到拿到缩略图 / 又换歌 / 桥被停掉 /
+    /// 次数用完（标记 <see cref="_artGaveUpKey"/>，之后再遇到播放/暂停事件仍会单次尝试）。
+    /// </summary>
+    void ScheduleArtRetry(string key)
+    {
+        if (Interlocked.Exchange(ref _artRetryScheduled, 1) == 1) return;
+        var generation = _generation;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                foreach (var delayMs in ArtRetryDelaysMs)
+                {
+                    await Task.Delay(delayMs).ConfigureAwait(false);
+                    if (!_running || generation != _generation) return;
+                    if (!string.Equals(_lastKey, key, StringComparison.Ordinal)) return;     // 已经换歌
+                    if (string.Equals(_artKey, key, StringComparison.Ordinal)) return;       // 已经拿到
+
+                    await RefreshAsync().ConfigureAwait(false);
+                }
+
+                if (_running && generation == _generation
+                    && string.Equals(_lastKey, key, StringComparison.Ordinal)
+                    && !string.Equals(_artKey, key, StringComparison.Ordinal))
+                {
+                    _artGaveUpKey = key;
+                    _log.Trace($"[媒体] 封面重试后仍不可用：{key}");
+                }
+            }
+            catch (Exception ex)
+            {
+                _log.Trace("媒体桥封面重试异常：" + ex.Message);
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _artRetryScheduled, 0);
+            }
+        });
     }
 
     /// <summary>
     /// 把缩略图读成字节数组。用 <see cref="DataReader"/> 而不是 <c>AsStreamForRead</c>：
     /// 后者在 .NET 5+ 里要额外引 System.Runtime.WindowsRuntime，这里没必要。
     /// </summary>
-    static async Task<byte[]?> ReadThumbnailAsync(
+    async Task<byte[]?> ReadThumbnailAsync(
         GlobalSystemMediaTransportControlsSessionMediaProperties? props)
     {
         var thumb = props?.Thumbnail;
@@ -311,20 +397,22 @@ public sealed class SmtcBridge : IDisposable
             using (stream)
             using (var reader = new DataReader(stream))
             {
-                await reader.LoadAsync((uint)size).AsTask().ConfigureAwait(false);
-                var bytes = new byte[size];
+                var loaded = await reader.LoadAsync((uint)size).AsTask().ConfigureAwait(false);
+                if (loaded != size) return null;      // 没一次读全：先放弃这次，重试链会再来
+                var bytes = new byte[(int)size];
                 reader.ReadBytes(bytes);
                 reader.DetachStream();      // 流交给外层 using 关，别让 reader 代劳
                 return bytes;
             }
         }
-        catch
+        catch (Exception ex)
         {
-            return null;   // 缩略图拿不到就只显示文字
+            _log.Trace("媒体桥读取缩略图失败：" + ex.Message);
+            return null;   // 缩略图拿不到就只显示文字，下次采样/重试再试
         }
     }
 
-    void WriteArt(byte[]? bytes)
+    bool WriteArt(byte[]? bytes)
     {
         try
         {
@@ -332,17 +420,19 @@ public sealed class SmtcBridge : IDisposable
             if (bytes is null || bytes.Length == 0)
             {
                 if (File.Exists(path)) File.Delete(path);
-                return;
+                return true;
             }
 
             // 先写 .tmp 再改名：读的一侧（AudioService / 媒体卡）永远拿不到半张图
             var tmp = path + ".tmp";
             File.WriteAllBytes(tmp, bytes);
             File.Move(tmp, path, overwrite: true);
+            return true;
         }
         catch (Exception ex)
         {
             _log.Trace("媒体桥写封面失败：" + ex.Message);
+            return false;
         }
     }
 
@@ -375,6 +465,38 @@ public sealed class SmtcBridge : IDisposable
         catch (Exception ex)
         {
             _log.Warn("媒体桥切换播放失败：" + ex.Message);
+        }
+    }
+
+    /// <summary>上一首（异步，不阻塞调用方）。播放器不支持时只记一条 trace。</summary>
+    public void SkipPrevious()
+    {
+        var session = _session;
+        if (session is null) return;
+        _ = SkipAsync(session, previous: true);
+    }
+
+    /// <summary>下一首（异步，不阻塞调用方）。</summary>
+    public void SkipNext()
+    {
+        var session = _session;
+        if (session is null) return;
+        _ = SkipAsync(session, previous: false);
+    }
+
+    async Task SkipAsync(GlobalSystemMediaTransportControlsSession session, bool previous)
+    {
+        try
+        {
+            var ok = previous
+                ? await session.TrySkipPreviousAsync().AsTask().ConfigureAwait(false)
+                : await session.TrySkipNextAsync().AsTask().ConfigureAwait(false);
+            // 返回 false = 播放器没声明支持这个按钮（例如直播源）：不报错，留条 trace 方便排查
+            if (!ok) _log.Trace($"媒体桥切歌：播放器不支持「{(previous ? "上一首" : "下一首")}」");
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"媒体桥切歌（{(previous ? "上一首" : "下一首")}）失败：" + ex.Message);
         }
     }
 

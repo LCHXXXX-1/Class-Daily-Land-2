@@ -42,21 +42,9 @@ public sealed class SettingsManager
         _degraded = readFailed;
         _dirtyKeys.Clear();
 
-        // 一次性迁移：更新源与插件源都统一到 GitHub，老配置里的 auto / gitee 一律迁成 github。
-        // 保留下来的 gitee 字样只是兼容历史配置文件，程序内不再有任何 Gitee 地址。
-        var migratedSource = false;
-        foreach (var key in new[] { "update_source", "market_source" })
-        {
-            if (!raw.TryGetValue(key, out var value)) continue;
-            var current = (value as string)?.Trim().ToLowerInvariant();
-
-            var shouldMigrate = current is "auto" or "gitee";   // 两个键的判定现在一样
-            if (!shouldMigrate) continue;
-
-            raw[key] = "github";
-            migratedSource = true;
-            Logger.Current?.Info($"[设置] 迁移：{key} 由 {current} 改为 {raw[key]}（默认源切换）");
-        }
+        // 程序更新源已取消设置项（正式版固定新域名、测试版固定 Gitee 1 号 → GitHub 2 号），
+        // 老配置里残留的 update_source 键作为未知键原样保留，程序不再读取。
+        // 插件市场源恢复可选：auto / gitee / github 都是合法值，不再做强制迁移。
 
         Current = AppSettings.FromRaw(raw, out var repaired);
         RepairedKeys = repaired;
@@ -73,11 +61,9 @@ public sealed class SettingsManager
             Logger.Current?.Trace("[设置] 首次运行：写出完整默认配置");
         else if (repaired.Count > 0)
             Logger.Current?.Trace($"[设置] 有 {repaired.Count} 项被修正，回写配置文件");
-        else if (migratedSource)
-            Logger.Current?.Info("[设置] 默认源迁移完成，回写配置文件");
 
-        // 首次运行 / 类型修正 / 源迁移，任意一条成立就回写一次（合并为单次写盘）
-        if (raw.Count == 0 || repaired.Count > 0 || migratedSource)
+        // 首次运行 / 类型修正，任意一条成立就回写一次（合并为单次写盘）
+        if (raw.Count == 0 || repaired.Count > 0)
             SaveCore();
     }
 

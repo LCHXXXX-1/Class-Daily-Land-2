@@ -307,7 +307,7 @@
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
                         <TextBlock Text="设置中心" Margin="0,1,0,0"
-                                   FontSize="11"
+                                   FontSize="{DynamicResource FontSizeCaption}"
                                    Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
                     </StackPanel>
                 </StackPanel>
@@ -607,5 +607,12 @@
               Margin="0,0,18,18">
             <StackPanel x:Name="ToastStack" Width="380" VerticalAlignment="Bottom" />
         </Grid>
+
+        <!--
+          拖拽拖影层：候选小部件卡片被拖起时，跟着指针浮在窗口最上层（像拎起来的图标）。
+          整层不吃鼠标（IsHitTestVisible=False），元素全由页面自己往里面放/收。
+        -->
+        <Canvas x:Name="DragGhostLayer" Grid.RowSpan="2" Panel.ZIndex="100"
+                IsHitTestVisible="False" />
     </Grid>
 </Window>

@@ -139,7 +139,7 @@
                             <Border Background="#26FFFFFF" CornerRadius="9" Padding="8,2"
                                     VerticalAlignment="Center">
                                 <TextBlock Text="{Binding Version, StringFormat=版本 {0}}"
-                                           FontSize="11"
+                                           FontSize="{DynamicResource FontSizeCaption}"
                                            Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
                             </Border>
                             <TextBlock Text="班级课表 · 作业 · 灵动岛" Margin="10,0,0,0"

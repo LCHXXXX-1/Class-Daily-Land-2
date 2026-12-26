@@ -37,22 +37,18 @@ public sealed class UpdateService
     }
 
     /// <summary>
-    /// 按设置里的「更新源」排出尝试顺序，去重去空。两个地址都在 GitHub 上。
+    /// 按「更新通道」排出 version.json 的尝试顺序，去重去空。
     /// <list type="bullet">
-    ///   <item><c>auto</c>：raw.githubusercontent 优先，失败/没有就换 github.com/raw</item>
-    ///   <item><c>github</c>：只走 raw.githubusercontent（直连，不走备用地址）</item>
+    ///   <item>正式版（stable）：只走新域名 update.class-daily-land.de5.net，没有备用源</item>
+    ///   <item>测试版（beta）：Gitee 1 号优先，失败/没有就换 GitHub 2 号</item>
     /// </list>
     /// 顺序即优先级：<see cref="UpdateSources.FetchAsync"/> 就是按这个顺序逐个试的。
     /// </summary>
-    static string[] BuildVersionUrls(string preference)
+    static string[] BuildVersionUrls(string channel)
     {
-        var preferred = (preference ?? "").Trim().ToLowerInvariant();
-        var order = preferred switch
-        {
-            // 更新只走 GitHub 原链接：github = 只走 raw，auto（默认）= raw 失败再试 github.com/raw
-            "github" => new[] { VersionInfo.VersionUrl },
-            _ => new[] { VersionInfo.VersionUrl, VersionInfo.VersionUrlFallback },
-        };
+        var order = string.Equals((channel ?? "").Trim(), "beta", StringComparison.OrdinalIgnoreCase)
+            ? new[] { VersionInfo.BetaVersionUrlGitee, VersionInfo.BetaVersionUrlGitHub }
+            : new[] { VersionInfo.StableVersionUrl };
 
         var list = new List<string>();
         foreach (var url in order)
@@ -109,8 +105,8 @@ public sealed class UpdateService
 
             if (!silent) SetStatus(UpdateStage.Checking, "正在检查更新…", clear: true);
 
-            // 每次检查都按当前设置重排：用户改了更新源不必重启
-            var urls = BuildVersionUrls(_settings.Str("update_source"));
+            // 每次检查都按当前通道重排：用户切了正式版/测试版不必重启
+            var urls = BuildVersionUrls(Channel);
             var (file, source, servedUrl, error) = await UpdateSources.FetchAsync(urls, ct).ConfigureAwait(false);
 
             if (file is null)
@@ -366,7 +362,7 @@ public sealed class UpdateService
 
         try
         {
-            var urls = BuildVersionUrls(_settings.Str("update_source"));
+            var urls = BuildVersionUrls(Channel);
             var (file, _, _, error) = await UpdateSources.FetchAsync(urls, ct).ConfigureAwait(false);
             if (file is null)
             {
@@ -844,7 +840,7 @@ public sealed class UpdateService
         if (updaterExe is null)
             return FailSlow(stageError ?? "更新器准备失败");
 
-        // 2) 补下载兜底地址：另一源的 version.json 里可能写的是 GitHub 的包地址
+        // 2) 补下载兜底地址：另一源的 version.json 里可能写的是另一个包地址（测试版 Gitee ↔ GitHub）
         var download = offer.DownloadUrl;
         var downloadFallback = offer.DownloadUrlFallback;
         if (string.IsNullOrWhiteSpace(downloadFallback) || downloadFallback == download)

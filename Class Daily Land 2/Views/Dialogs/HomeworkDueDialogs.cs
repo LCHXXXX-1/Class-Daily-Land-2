@@ -52,8 +52,8 @@ internal abstract class CardDialog : Window
         ResizeMode = ResizeMode.NoResize;
         SizeToContent = SizeToContent.WidthAndHeight;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI");
-        FontSize = 13;
+        FontFamily = Application.Current?.TryFindResource("FontFamilyText") as FontFamily ?? new FontFamily("Microsoft YaHei UI, Segoe UI");
+        FontSize = 14;
         Title = title;
 
         _card.CornerRadius = new CornerRadius(10);
@@ -67,7 +67,7 @@ internal abstract class CardDialog : Window
         _body.Children.Add(new TextBlock
         {
             Text = title,
-            FontSize = 15,
+            FontSize = 14,
             FontWeight = FontWeights.SemiBold,
             Foreground = DueBrushes.Br("TextFillColorPrimaryBrush", Colors.Black),
             Margin = new Thickness(0, 0, 0, 10),
@@ -95,7 +95,7 @@ internal abstract class CardDialog : Window
 
     protected StackPanel Body => _body;
 
-    protected TextBlock Text(string text, double size = 13, bool dim = false, double top = 0) => new()
+    protected TextBlock Text(string text, double size = 14, bool dim = false, double top = 0) => new()
     {
         Text = text,
         FontSize = size,
@@ -113,7 +113,7 @@ internal abstract class CardDialog : Window
         Height = 32,
         Padding = new Thickness(8, 0, 8, 0),
         VerticalContentAlignment = VerticalAlignment.Center,
-        FontSize = 13,
+        FontSize = 14,
         Style = Application.Current?.TryFindResource("EdInput") as Style,
     };
 
@@ -173,8 +173,8 @@ internal sealed class DueTimeDialog : CardDialog
         row.Children.Add(_time);
         Body.Children.Add(row);
 
-        Body.Children.Add(Text("日期 yyyy-MM-dd，时间 HH:mm（24 小时制）", 11.5, dim: true, top: 8));
-        Body.Children.Add(Text("时间还没到：到点自动顶到作业区第一行，并弹一条通知。\n时间已经过去（或者是以前的日子）：直接排到作业区最底下。", 11.5, dim: true, top: 4));
+        Body.Children.Add(Text("日期 yyyy-MM-dd，时间 HH:mm（24 小时制）", 12, dim: true, top: 8));
+        Body.Children.Add(Text("时间还没到：到点自动顶到作业区第一行，并弹一条通知。\n时间已经过去（或者是以前的日子）：直接排到作业区最底下。", 12, dim: true, top: 4));
 
         _error = Text("", 12);
         _error.Foreground = DueBrushes.Br("SystemFillColorCriticalBrush", Color.FromRgb(0xC4, 0x2B, 0x1C));

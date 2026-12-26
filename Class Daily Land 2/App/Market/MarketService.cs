@@ -60,6 +60,7 @@ public sealed class MarketService
     readonly ClassDailyLand2.Core.Managers.SettingsManager _settings;
 
     int _inFlight;
+    int _generation;   // 每次切换市场源 +1：还在飞的旧源请求结果据此丢弃
     MarketIndex? _index;
     List<MarketView> _views = new();
 
@@ -80,9 +81,8 @@ public sealed class MarketService
     public string CachePath { get; }
 
     /// <summary>
-    /// 索引地址，按「插件市场更新源」设置排序：auto = raw 优先、失败自动换 github.com/raw；
-    /// github = 只走 raw。两个地址都在 GitHub，gitee 是历史值，同样按 GitHub 处理。
-    /// 每次取都重算，改完设置立刻生效。
+    /// 索引地址，按「插件市场更新源」设置排序：auto（默认）= Gitee 主源优先、失败自动换 GitHub 备用；
+    /// gitee = 只走 Gitee；github = 只走 GitHub。每次取都重算，改完设置立刻生效。
     /// </summary>
     public IReadOnlyList<string> IndexUrls =>
         BuildUrls(VersionInfo.MarketIndexUrl, VersionInfo.MarketIndexUrlFallback);
@@ -92,16 +92,17 @@ public sealed class MarketService
         BuildUrls(VersionInfo.MarketRawRoot, VersionInfo.MarketRawRootFallback);
 
     /// <summary>
-    /// 把「GitHub 的两个地址」按设置排成有序列表。
-    /// 参数顺序固定为 (raw 主源, github.com 备源)，与设置页的选项一一对应。
+    /// 把「Gitee 主源、GitHub 备用」按设置排成有序列表。
+    /// 参数顺序固定为 (Gitee 主源, GitHub 备源)，与市场页的选项一一对应。
     /// </summary>
     IReadOnlyList<string> BuildUrls(string primary, string fallback)
     {
         var preference = (_settings.Str("market_source") ?? "").Trim().ToLowerInvariant();
         var order = preference switch
         {
-            "github" => new[] { primary },
-            _ => new[] { primary, fallback },
+            "gitee" => new[] { primary },       // 仅 Gitee
+            "github" => new[] { fallback },     // 仅 GitHub
+            _ => new[] { primary, fallback },   // auto：Gitee 优先，失败换 GitHub
         };
 
         return order
@@ -125,6 +126,28 @@ public sealed class MarketService
     // ————————————————————— 拉索引 —————————————————————
 
     /// <summary>
+    /// 切换市场源时调用：立刻清空内存里的索引/视图与磁盘缓存，并让还在飞的旧源请求结果作废。
+    /// 界面收到 <see cref="Changed"/> 后列表立刻变空，随后由调用方发起 <see cref="RefreshAsync"/> 用新源重拉。
+    /// </summary>
+    public void ClearForSourceSwitch()
+    {
+        Interlocked.Increment(ref _generation);
+        Interlocked.Exchange(ref _inFlight, 0);   // 旧源的请求不再阻塞新源刷新（其结果按 _generation 丢弃）
+        _index = null;
+        _views = new List<MarketView>();
+        try
+        {
+            if (File.Exists(CachePath)) File.Delete(CachePath);
+        }
+        catch (Exception)
+        {
+            // 缓存文件删不掉不影响本次：内存已清空，新源拉取成功会整份覆盖写回
+        }
+        Status = MarketStatus.Idle;
+        Changed?.Invoke();
+    }
+
+    /// <summary>
     /// 拉取市场索引。<paramref name="force"/> = false 且缓存未过期时直接用缓存（不发请求）。
     /// 失败但有缓存时：仍然显示缓存列表，状态标成"失败"并说明。
     /// </summary>
@@ -135,6 +158,8 @@ public sealed class MarketService
     public async Task<bool> RefreshAsync(bool force = false, CancellationToken ct = default)
     {
         if (Interlocked.Exchange(ref _inFlight, 1) == 1) return false;
+
+        var generation = Volatile.Read(ref _generation);
 
         try
         {
@@ -153,6 +178,9 @@ public sealed class MarketService
                 Status.FetchedAt, Status.Source, Status.FromCache, Array.Empty<string>()));
 
             var fetch = await MarketClient.FetchAsync(IndexUrls, ct).ConfigureAwait(false);
+
+            // 请求期间用户切了市场源：这份旧源的结果直接丢弃，别覆盖新源的状态/列表
+            if (generation != Volatile.Read(ref _generation)) return false;
 
             if (fetch.Index is not null)
             {
@@ -187,18 +215,22 @@ public sealed class MarketService
         }
         catch (OperationCanceledException)
         {
+            if (generation != Volatile.Read(ref _generation)) return false;   // 已被切换源作废
             SetStatus(Status with { Stage = MarketStage.Idle, Message = "" });
             return false;
         }
         catch (Exception ex)
         {
+            if (generation != Volatile.Read(ref _generation)) return false;   // 已被切换源作废
             SetStatus(new MarketStatus(MarketStage.Failed, "插件市场出错：" + ex.Message, null, "", false, Array.Empty<string>()));
             _log.Warn("[市场] 异常：" + ex);
             return false;
         }
         finally
         {
-            Interlocked.Exchange(ref _inFlight, 0);
+            // 只有"当前代"的请求才释放占位：旧源请求的 finally 不能把新源刷新刚占上的位清掉
+            if (generation == Volatile.Read(ref _generation))
+                Interlocked.Exchange(ref _inFlight, 0);
         }
     }
 

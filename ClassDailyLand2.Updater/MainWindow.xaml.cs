@@ -35,6 +35,8 @@ public partial class MainWindow : Window, IUpdateUi
     private CancellationTokenSource? _cts;
     private bool _running;
     private bool _cleanupScheduled;
+    // 解压 / 安装阶段为 true：✕ 置灰、关窗口被拦、取消请求不响应（下载阶段为 false，可取消）
+    private bool _cancelLocked;
 
     // 步骤清单：Program 的每句状态文案按关键词点亮对应一格（-1 = 还没开始）
     // 注意：这里全限定 Shapes.Ellipse —— 本文件同时用 System.IO 的 Path，两个命名空间不能同时裸 using
@@ -132,6 +134,20 @@ public partial class MainWindow : Window, IUpdateUi
 
     public void DownloadFinished() => OnUi(() => SpeedText.Text = "0.0 MB/s");
 
+    /// <inheritdoc />
+    public void SetCancelable(bool cancelable) => OnUi(() => ApplyCancelLock(!cancelable));
+
+    /// <summary>
+    /// 安装阶段锁：锁上时 ✕ 置灰 + 改提示语，解锁后恢复可点。
+    /// 只在 UI 线程调用（StartAsync 的 finally 直接调，契约方法经 OnUi 调）。
+    /// </summary>
+    private void ApplyCancelLock(bool locked)
+    {
+        _cancelLocked = locked;
+        CancelButton.IsEnabled = !locked;
+        CancelButton.ToolTip = locked ? "正在安装，不能取消" : "取消下载 / 关闭";
+    }
+
     public void Fail(string message) => OnUi(() =>
     {
         Status(message);
@@ -228,7 +244,7 @@ public partial class MainWindow : Window, IUpdateUi
             return;
         }
 
-        if (_loadError is not null)
+        if (!string.IsNullOrWhiteSpace(_loadError))
         {
             Fail("无法开始更新：" + _loadError);
             return;
@@ -312,6 +328,7 @@ public partial class MainWindow : Window, IUpdateUi
         finally
         {
             _running = false;
+            ApplyCancelLock(false);   // 任务已结束（成功 / 失败 / 取消）：恢复 ✕ 可用
         }
     }
 
@@ -357,6 +374,13 @@ public partial class MainWindow : Window, IUpdateUi
 
     private void Cancel_Click(object sender, RoutedEventArgs e)
     {
+        // 解压 / 安装阶段：✕ 已置灰，这里再兜一层（键盘 / 辅助功能触发也不响应取消）
+        if (_cancelLocked)
+        {
+            _log.Write("安装阶段忽略取消请求");
+            return;
+        }
+
         // 右上角 ✕：提示模式下就是关掉整个程序（本来也没有后台任务）
         if (_directLaunch)
         {
@@ -387,6 +411,15 @@ public partial class MainWindow : Window, IUpdateUi
 
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
     {
+        // ★ 解压 / 替换阶段不能取消：拦掉一切关窗途径（Alt+F4、任务栏关闭、关闭命令），
+        //   否则进程半路被杀会留下一个只替换了一半的程序目录。
+        if (_cancelLocked)
+        {
+            e.Cancel = true;
+            _log.Write("安装阶段拦截关窗请求");
+            return;
+        }
+
         // 关窗口 = 取消；已经成功时顺手把临时文件与更新器自己清掉
         _cts?.Cancel();
         if (LastExitCode == UpdateExitCode.Success) ScheduleCleanup();

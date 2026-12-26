@@ -105,7 +105,7 @@ public sealed class HomeworkEditor : UserControl
         var autoHint = new TextBlock
         {
             Text = "改动会自动保存",
-            FontSize = 11,
+            FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(4, 0, 0, 0),
         };
@@ -117,7 +117,7 @@ public sealed class HomeworkEditor : UserControl
         var tip = new TextBlock
         {
             Text = "拖动卡片标题可以给科目换顺序；「提交时间」只是截止标注，作业区按原顺序显示，不再自动置顶 / 沉底。",
-            FontSize = 11.5,
+            FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(2, 0, 2, 10),
         };
@@ -128,7 +128,7 @@ public sealed class HomeworkEditor : UserControl
         _emptyHint = new TextBlock
         {
             Text = "还没有作业。点上面的「＋ 新增作业」开始。",
-            FontSize = 12.5,
+            FontSize = 12,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             Visibility = Visibility.Collapsed,
@@ -408,7 +408,7 @@ public sealed class HomeworkEditor : UserControl
         var count = new TextBlock
         {
             Text = $"{items.Count} 条",
-            FontSize = 11.5,
+            FontSize = 12,
             Margin = new Thickness(8, 0, 4, 0),
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -1124,7 +1124,7 @@ public sealed class HomeworkEditor : UserControl
             MinWidth = 0,
             Height = 26,
             Padding = new Thickness(9, 0, 9, 0),
-            FontSize = 11.5,
+            FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
             ToolTip = tip,
         };

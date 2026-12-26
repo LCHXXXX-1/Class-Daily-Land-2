@@ -56,38 +56,21 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     /// <summary>
-    /// 更新源：auto（默认，raw 优先、失败换 github.com/raw）/ github（只走 raw）。
-    /// 两个地址都在 GitHub；界面只提供这两项，历史值 gitee 读出来按 auto 处理。
-    /// </summary>
-    public string UpdateSource
-    {
-        get
-        {
-            var value = (S.Str("update_source") ?? "").Trim().ToLowerInvariant();
-            return value == "github" ? "github" : "auto";
-        }
-        set
-        {
-            var normalized = (value ?? "").Trim().ToLowerInvariant();
-            Write("update_source", normalized == "github" ? "github" : "auto");
-        }
-    }
-
-    /// <summary>
-    /// 插件市场的更新源：auto（默认，raw 优先、失败换 github.com/raw）/ github（只走 raw）。
-    /// 与程序的更新源分开设置 —— 市场是插件包，程序是安装包。
+    /// 插件市场的更新源：auto（默认，Gitee 优先、失败换 GitHub）/ gitee（仅 Gitee）/ github（仅 GitHub）。
+    /// 与程序的更新通道分开设置 —— 市场是插件包，程序安装包按正式版/测试版区分。
     /// </summary>
     public string MarketSource
     {
         get
         {
             var value = (S.Str("market_source") ?? "").Trim().ToLowerInvariant();
-            return value == "github" ? "github" : "auto";
+            return value is "gitee" or "github" ? value : "auto";
         }
         set
         {
             var normalized = (value ?? "").Trim().ToLowerInvariant();
-            Write("market_source", normalized == "github" ? "github" : "auto");
+            if (normalized is not ("gitee" or "github")) normalized = "auto";
+            Write("market_source", normalized);
         }
     }
 
@@ -438,8 +421,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         "纯色 / 图片 / 云母 / 亚克力四选一，开一个会自动关掉其余。" +
         "亚克力需 Windows 10 1803 起且系统开着「透明效果」；云母需 Windows 11。" +
         "当前系统：" + SystemDescription;
-
-    // ————————————————————— 触屏 —————————————————————
 
     // ————————————————————— 媒体（内置集成） —————————————————————
 

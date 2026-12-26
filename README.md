@@ -14,7 +14,7 @@ C# / WPF / .NET 桌面版班级日常管理应用（原 PySide6 版重写）。
 
 ## 结构
 
-单解决方案，10 个工程 + 共享源码 + 发版工具：
+单解决方案，16 个工程（主程序 / IDE / 更新器 / 安装器 / 卸载器 / 测试 10 个 + LiquidGlass 6 个）+ 共享源码 + 发版工具：
 
 ```
 Class Daily Land 2/                     主工程（WinExe）
@@ -76,17 +76,30 @@ Class Daily Land 2/                     主工程（WinExe）
   Win32/WindowUtil.cs                   工作区 / DIP 换算
   Theme/Palette.cs                      岛 / 主窗 / 面板的色板（固定深色，不随主题变）
   Theme/Anim.cs                         动画统一入口（缓动 / 时长取自 Tokens.Base.xaml）
-  Theme/TouchMode.cs                    触摸滑动（无条件开）+ 触屏点击目标放大（可开关）
+  Theme/TouchMode.cs                    手指上下滑动（无条件开，无开关、无尺寸放大）
   Theme/ThemeService.cs                 主题切换：换 Tokens.Light/Dark 字典 + 同步 Palette
   Controls/FluentControls.cs            自定义控件（Icon / NumberBox / SelectorBar / SettingRow /
                                         LinkRow / InfoBar / Badge / Card / SettingGroup / FluentToggle）
   Tray/TrayIcon.cs                      托盘（NotifyIcon）+ 插件菜单项
   Tray/ToastService.cs                  系统通知（Windows Toast）：AUMID 注册 / 进通知中心 /
                                         urgent 穿透专注助手；失败退回托盘气泡
-  Updates/VersionInfo.cs                版本号与更新源等部署配置（唯一真源）
+  Updates/VersionInfo.cs                版本号与更新源等部署配置（唯一真源）：正式版 de5.net，
+                                        测试版 Gitee 1 号 → GitHub 2 号，市场 Gitee 主 / GitHub 备
   Resources/cities.json                 全国 31 省 / 366 市 / 2817 区县经纬度（内嵌进程序集）
   Resources/icon.ico                    应用图标（16/24/32/48 BMP 帧 + 256 PNG 帧，托盘显式取 32px）
   settings/                             出厂默认配置（构建时复制到输出目录）
+  LiquidGlass/                          液态玻璃渲染与控件（已并入主工程文件夹；6 个子工程在主方案里另挂 /LiquidGlass/ 文件夹）
+    Directory.Build.props                 子工程共享属性（就近生效，不受仓库根同名文件影响）
+    LiquidGlass.slnx                      子工程独立方案（含 Demo，主方案不收 Demo）
+    src/LiquidGlass.Core/                 参数 / 几何 / 材质预设 / 调色 / 弹簧（GlassParameters、Spring 等，无 UI）
+    src/LiquidGlass.Rendering/            渲染公共件（BackdropSnapshot、GlassPerformanceMonitor）
+    src/LiquidGlass.Rendering.Wpf/        WPF 宿主层（GlassLayer、LiquidGlassEffect、WindowBackdrop + Shaders 预编译产物）
+    src/LiquidGlass.Rendering.DirectX/    GPU 管线（DX12 优先、DX11 适配兜底：D3DGlassLayer、GlassGpuPipeline12 等）
+    src/LiquidGlass.Controls/             玻璃控件（GlassLens、GlassToggle、SquircleGeometry）
+    src/LiquidGlass.Demo/                 演示程序（不在主方案内）
+    tools/LiquidGlass.ShaderCompiler/     构建期 HLSL 预编译工具（Rendering.Wpf 的构建期依赖）
+    ★ 主工程是 SDK 默认通配编译，csproj 用 DefaultItemExcludes 把 LiquidGlass\** 排除在外，
+      只经 5 条 ProjectReference 引用（Core / Rendering / Rendering.Wpf / Controls / Rendering.DirectX）
 
 DeveloperTool/                          插件 IDE（独立 WinExe，独立版本：DeveloperTool\VersionInfo.cs）
   Views/ MainWindow / NewProjectWindow / SettingsWindow / PromptWindow
@@ -158,7 +171,7 @@ tests/ClassDailyLand2.Core.Tests/       xUnit（课表引擎 / 原子写 / 设�
 插件可以在 `Initialize` 里用 `host.RegisterSettings(...)` **声明**一页设置（文本 / 数字 / 开关 / 下拉），
 宿主就会在已安装列表里给这一行亮出「设置」按钮，点开按声明渲染成原生控件：
 
-- 插件不碰任何 WPF 类型，主题、触屏放大、键盘操作与设置中心其余页面一致；
+- 插件不碰任何 WPF 类型，主题、键盘操作与设置中心其余页面一致；
 - 值存在插件自己的 `data/state.json`，保存后触发 `SettingChanged`，插件立刻生效、不用重载；
 - 没声明的插件不会出现按钮 —— 空设置页比没有更糟。
 
@@ -181,8 +194,8 @@ host.RegisterSettings(new SettingsPageSpec(
 市场**不需要服务器**：索引与安装包都在仓库的 `plugins` 分支上，客户端读 raw 地址
 （Gitee 主源 + GitHub 备源，包地址用相对路径拼，主备共用一条记录）。
 
-- **源选择**（设置 → 插件 → 更新源）：`gitee`（**默认**）/ `github` / `auto`（GitHub 优先，失败自动换 Gitee）。
-  老配置里的历史默认 `auto` 会在启动时一次性迁移成 `gitee`。
+- **源选择**（设置 → 插件 → 插件市场 → 更新源）：`auto`（**默认**，Gitee 优先，失败自动换 GitHub）/ `gitee`（仅 Gitee）/ `github`（仅 GitHub，备用源）。
+  切换选项后**立刻清空**当前列表与市场缓存（并作废还在飞的旧源请求），再按新源重新拉取。
 - 索引 `index.json` 一个文件装全部插件；作者只维护 `entries/<id>.json`，
   由 `tools/market.mjs build` 聚合（`pack` 打包、`add` 上架）。
 - 安装前过三道校验：索引里的 sha256/size → 包内 `plugin.json` 的 id/version 必须等于索引条目 →
@@ -216,12 +229,20 @@ host.RegisterSettings(new SettingsPageSpec(
 1. 依次查找：卸载注册表 `InstallLocation` → `%LocalAppData%\DeveloperTool` →
    旧版随主程序部署的 `<主程序目录>\DeveloperTool`（分离前的老用户不重装也能用）；
 2. 找到 → 直接启动；
-3. 没找到 → 询问后弹下载窗，从 Gitee release 拉 `DeveloperTool_Setup_Online.exe`
+3. 没找到 → 询问后弹下载窗，从 GitHub release 拉 `DeveloperTool_Setup_Online.exe`
    （实时速度 + 可取消/重试），下完自动启动在线安装器。
 
 ## 安装 · 更新 · 卸载
 
-两个产品各一条完整链路，全部**不需要服务器**——包与 `version.json` 都在 Gitee（raw + release 资产）。
+两个产品各一条完整链路。安装包本体都在 Gitee / GitHub 的 release 资产上，`version.json` 按产品与通道分开：
+
+| 产品 | 正式版（默认通道） | 测试版 |
+| --- | --- | --- |
+| 主程序 | `https://update.class-daily-land.de5.net/version.json` 的 `stable` 节点（唯一地址，无备用源） | Gitee raw（1 号，优先）→ GitHub raw（2 号，失败才用）的 `beta` 节点 |
+| 插件 IDE | Gitee raw `update/version.json` 的 `developer_tool` 节点 | —（IDE 只认 `developer_tool`） |
+
+- 通道在「设置 → 关于 → 更新通道」里选**正式版 / 测试版**；界面上不再有单独的“更新源”选项，
+  “详细信息”分组默认收起（可展开）。
 
 ### 在线安装器（自包含单文件，目标机没装 .NET 也能装）
 
@@ -232,12 +253,19 @@ DeveloperTool_Setup_Online.exe     →  IDE（developer_tool 节点）
 
 流程：检查 .NET 10 桌面运行时（目录 / 注册表 / `dotnet --list-runtimes` 三路，缺了先静默装）→
 拉 `version.json` → 下载整包（15 秒空闲超时、多地址回退、`.part` 落地）→ sha256 校验 →
+下载卸载组件（安装器自己从 Gitee release 的 `install` 标签取 `ClassDailyLand2.Uninstaller.exe` 落安装根，
+只验 `MZ` 头；失败仅提示不阻断安装、不写卸载入口）→
 解压（Zip Slip 双重校验；用户数据目录**永不覆盖**：主程序 `settings/` `plugins/`，
 IDE `projects/` `plugins/` `Temp/` `WebView2Data/` 与三个配置 json）→
 桌面/开始菜单快捷方式 + 写 `HKCU\...\Uninstall\<id>`（DisplayName / Publisher /
 InstallLocation / UninstallString——安装根有卸载器 exe 才写卸载命令）。
 
 界面与更新器同款卡片：左品牌栏 + 七步进度（准备 / 运行时 / 下载 / 校验 / 解压 / 注册 / 完成）+ 状态胶囊。
+
+- **主程序安装器只保留正式版一个源**：只读 de5.net 的 `stable` 节点，不认测试通道、也没有通道/源选择界面；
+  读不到 `stable` 或 `download_url` 直接报错拒装（不回退读根节点 —— 宁可不装也不装错包）。
+- **开机自启动**：安装页勾选框（默认勾选）双向写 `HKCU\...\Run` —— 勾选写入，覆盖安装时取消勾选会删掉旧值；
+  主程序启动时再按注册表实际情况对齐 `settings.json` 的 `start_with_windows`，设置页开关与真实自启状态始终一致。
 
 ### 更新器（框架依赖 + 单文件夹，`<安装根>\Update\`）
 
@@ -251,6 +279,11 @@ IDE 更新器只等最多 90 秒不强杀）→ 清理（保留用户数据）�
 界面：七步进度（准备 / 下载 / 校验 / 关闭程序 / 备份 / 替换 / 完成）+ 状态胶囊 + 失败红字重试；
 双击裸跑只亮「请勿直接运行」。
 
+- **取消规则**：下载 / 校验阶段右上角 ✕ 就是「取消」（点了进入「正在取消…」并退出任务，窗口可关）；
+  一旦进入解压 / 替换（安装）阶段就**锁定取消**——✕ 置灰、Alt+F4 / 任务栏关闭都不响应、
+  残留的取消请求在进入安装前先结清，避免替换到一半停下留下残缺安装。
+  任务结束（成功 / 失败 / 取消）后 ✕ 恢复可用；失败或取消后点「重试」会重新从下载开始并恢复可取消。
+
 ### 卸载器（框架依赖单文件，落安装根）
 
 ```
@@ -262,12 +295,20 @@ ClassDailyLand2.Uninstaller.exe / DeveloperTool.Uninstaller.exe
 （原地删目录会删死自己）→ 进度窗：结束主程序进程 → 删快捷方式 → 删卸载注册表条目 →
 删开机自启值（仅主程序）→ 删安装目录（保留模式下跳过用户数据）→ 延迟清掉 Temp 副本。
 
+### 默认值
+
+| 设置 | 默认 | 说明 |
+| --- | --- | --- |
+| 启动时自动检查更新 `check_update_on_startup` | **开** | 只对全新配置（没有 `settings.json`）生效；老用户文件里已写入的 `false` 不会被改 |
+| 开机自启动 `start_with_windows` | 安装时勾选 | 安装器勾选框写入 / 删除 `HKCU\...\Run`；主程序启动时以 `StartupManager.IsEnabled()` 注册表为准对齐设置项 |
+
 ### 构建接线
 
 - 主程序 csproj：`ProjectReference` 带更更新器与卸载器工程——`CopyUpdater` 从
   `ClassDailyLand2.Updater\bin\...` 整目录拷进输出 `Update\`，`PublishUninstaller` 把卸载器
   **框架依赖单文件**发布到输出根；IDE 工程同构。更新包由 `tools/pack-update.mjs` 从发布目录打包，
-  卸载器随包进安装根。
+  卸载器随包进安装根；**在线安装器不依赖整包里带没带**，它会自己从 Gitee 下载 `ClassDailyLand2.Uninstaller.exe`。
+  卸载器本体变化时要重新上传到 Gitee release 的 `install` 标签（固定文件名，安装器 URL 写死在 `SetupEndpoints.UninstallerUrl`）。
 - `updater-dist\` 是历史产物目录，已不参与构建。
 
 ## 单实例与唤醒
@@ -389,14 +430,10 @@ ClassDailyLand2.Uninstaller.exe / DeveloperTool.Uninstaller.exe
 
 ## 触屏
 
-分两件互不相干的事，实现都在 `Theme/TouchMode.cs`：
+只做一件事，实现都在 `Theme/TouchMode.cs`：让滚动区能被手指上下拖，始终开启、没有开关。
 
-| 能力 | 默认 | 说明 |
-| --- | --- | --- |
-| **手指上下滑动** | **始终开启** | WPF 的 `ScrollViewer` 默认 `PanningMode=None`，手指按住往下拖是**一点都不会动**的（只有滚轮/滚动条能滚）。设置页、侧栏、二级页、下拉面板、作业列表、浮层内容与下拉框全部开了 `VerticalOnly` + 惯性衰减 0.001，鼠标用户完全无感 |
-| **点击目标放大** | 关（设置 → 交互 → 触屏优化） | 控件 32→44、小控件 28→38、设置行 62→82、导航项 40→54。切换即时生效（改窗口资源的 `DynamicResource`，不重建可视树） |
-
-> 滑动**不依赖**上面那个开关 —— 关掉触屏优化也照样能滑，开关只负责让手指更容易点中。
+WPF 的 `ScrollViewer` 默认 `PanningMode=None`，手指按住往下拖是**一点都不会动**的（只有滚轮/滚动条能滚）。
+设置页、侧栏、二级页、下拉面板、作业列表、浮层内容与下拉框全部开了 `VerticalOnly` + 惯性衰减 0.001，鼠标用户完全无感。
 
 ## 构建与运行
 
@@ -466,6 +503,10 @@ node tools/market.mjs build|pack|add          # 插件市场上架
 | 重启后数据原样恢复 | 全部 JSON 原子写（tmp + File.Replace），坏文件自动隔离为 `.bad` |
 | 控制面板能卸载 | UninstallString 指向安装根的单文件卸载器；卸载目标以注册表 InstallLocation 为准 |
 | 安装器输入框可用 | `InvariantGlobalization=false`（WPF 输入框按键盘 LANGID 构造 CultureInfo，invariant 模式必崩）；线程文化钉死只作保险带 |
+| 自动更新默认开 | `check_update_on_startup` 默认 `true`（仅全新配置；老 `settings.json` 里的显式值不动） |
+| 更新器取消边界 | 下载 / 校验：✕ = 取消；解压 / 替换：✕ 置灰、关窗被拦，安装不会半途而废 |
+| 安装器单源 | 主程序安装器只读 de5.net 的 `stable`，无通道/源选择；勾选框双向写 `HKCU\...\Run`，设置页自启开关与注册表一致 |
+| 字号统一 | 文字字号走 `Tokens.Base.xaml` 令牌：Caption 12 / Body 14 / BodyLarge 18 / Subtitle 20 / Title 28；页面与各弹窗（含代码构建的作业/数字输入弹窗）统一取值，图标字形、品牌大字、灵动岛自有字号、点名大字除外 |
 
 ## 设置中心与浮层
 
@@ -496,6 +537,7 @@ node tools/market.mjs build|pack|add          # 插件市场上架
   自动做「隔离 UserDataFolder → `--no-sandbox`」两级升级重建。
 - **老用户要重装一次才有"卸载"**：`UninstallString` 只有在线安装器会写，更新器不补注册表；
   已装机器拿到带卸载器的新版本后，需再跑一次安装器（覆盖安装）控制面板才可卸载。
+  安装器从 Gitee 下载卸载器失败时不会阻断安装，但同样没有卸载入口——重跑安装器即可补上。
 - **IDE 发版别漏 `developer_tool` 节点**：`pack-update.mjs` 只写 stable/beta/resources 通道，
   IDE 的节点需在 `version.json` 手工维护；IDE 安装器/更新器**只认这个节点、绝不回退**。
 - `updater-dist\` 是历史目录：`CopyUpdater` 已改从 `ClassDailyLand2.Updater` 工程的 bin 取产物。

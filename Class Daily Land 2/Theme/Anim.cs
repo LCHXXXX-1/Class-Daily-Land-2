@@ -58,4 +58,20 @@ public static class Anim
         }
         element.BeginAnimation(dp, anim);
     }
+
+    /// <summary>
+    /// 把动画挂到依赖属性上，用调用方给定的缓动函数（例如灵动岛伸缩那条缓起缓停曲线）；
+    /// ms &lt;= 0 或没有缓动时直接落到位。
+    /// </summary>
+    public static void SlideTo(this UIElement element, DependencyProperty dp, double to,
+                               int ms, IEasingFunction? ease)
+    {
+        if (ms <= 0 || ease is null)
+        {
+            element.BeginAnimation(dp, null);
+            element.SetValue(dp, to);
+            return;
+        }
+        element.BeginAnimation(dp, new DoubleAnimation(to, Span(ms)) { EasingFunction = ease });
+    }
 }

@@ -7,6 +7,8 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
 using System.Windows.Threading;
 
 namespace ClassDailyLand2.App.Views.Pages;
@@ -29,6 +31,14 @@ public partial class IslandPage : UserControl
 
     /// <summary>把某个分段拖出岛外超过这么多 DIP 才算"要移除"（预览被 Viewbox 缩放，用胶囊本地坐标）。</summary>
     const double DragOutThreshold = 12;
+
+    const string DefaultDragHint = "把下方卡片拖到岛上添加；把岛上的分段向下拖出岛外即可移除";
+
+    /// <summary>拖起时小胶囊放大一点，像被拎起来的图标。</summary>
+    const double DragLiftScale = 1.16;
+
+    /// <summary>融入岛上时拖影收拢到的缩放（同时淡出到占位段里）。</summary>
+    const double DragDockScale = 0.86;
 
     /// <summary>拖放悬停高亮边框（冻结画刷，跨线程/跨帧复用）。</summary>
     static readonly Brush DropHighlightBrush = Frozen(0x4d, 0xa3, 0xff);
@@ -57,6 +67,36 @@ public partial class IslandPage : UserControl
     string _previewSig = "";
     string _paletteSig = "";
     bool _previewDragging;   // 预览岛上的分段正在被拖动（此时暂停重建）
+
+    // —————— 候选卡片拖拽（拎起卡片里的小胶囊，拖到岛上与岛"融合"） ——————
+    bool _paletteDragging;   // 拖拽期间暂停候选区重建（否则源卡片被换掉，手势直接断）
+    Window? _dragWindow;
+    UIElement? _dragRoot;
+    Border? _dragCard;
+    string _dragPayload = "", _dragPreview = "";
+    Point _dragStartPoint;   // 按下时的指针位置（窗口根坐标）
+    Rect _dragCardRect;      // 卡片原位（取消时拖影飞回这里）
+    bool _dragArmed;         // 已按下、还没超过拖拽阈值
+    bool _dragging;          // 拖影已经拎起来了
+    bool _dragOver;          // 指针正悬停在预览岛上
+    bool _dragAccept;        // 悬停在岛上且可以放下
+    bool _dragEventsHooked;
+
+    Canvas? _ghostLayer;
+    Border? _ghost;
+    TranslateTransform? _ghostMove;
+    ScaleTransform? _ghostScale;
+    RotateTransform? _ghostRotate;
+    double _ghostX, _ghostY, _ghostTargetX, _ghostTargetY;   // 拖影左上角（窗口根坐标）
+    double _ghostW, _ghostH;
+    double _ghostCurScale = 1, _ghostGoalScale = 1, _ghostCurAngle;
+    double _ghostCurOpacity = 1, _ghostGoalOpacity = 1;
+    DateTime _ghostFrameAt;
+
+    /// <summary>悬停在岛上时临时插进预览串的"融合占位段"：让岛真的长出这一段，拖影淡入其中。</summary>
+    Border? _mergeSegment;
+
+    Canvas? GhostLayer => (Window.GetWindow(this) as SettingsWindow)?.DragGhostLayer;
 
     // 预览里会被"就地换字"的元素（结构不变时只改 Text，不重建 —— 否则天气动画每秒从头启动）
     TextBlock? _previewCoreText;
@@ -105,6 +145,7 @@ public partial class IslandPage : UserControl
             _vm.Ctx.Plugins.Changed -= OnPluginsChanged;
         }
         _tick?.Stop();
+        AbortDragSilently();
     }
 
     void OnTick(object? sender, EventArgs e)
@@ -362,8 +403,8 @@ public partial class IslandPage : UserControl
     void RebuildPreview(bool force)
     {
         if (_vm is null) return;
-        // 正在把某一段往下拖（准备移除）时不要重建，否则元素被换掉、手势直接断掉
-        if (_previewDragging) return;
+        // 正在把某一段往下拖（准备移除）或拎着小胶囊拖向岛时不要重建，否则元素被换掉、手势直接断掉
+        if (_previewDragging || _dragging) return;
 
         var core = _vm.Ctx.Island?.CurrentText;
         if (string.IsNullOrWhiteSpace(core)) core = "班级日常";
@@ -384,6 +425,7 @@ public partial class IslandPage : UserControl
         _previewSig = sig;
 
         PreviewStrip.Children.Clear();
+        _mergeSegment = null;   // 预览整块重建，临时占位段随之作废
         _previewCoreText = new TextBlock
         {
             Text = core,
@@ -568,6 +610,7 @@ public partial class IslandPage : UserControl
     void RefreshPalette(bool force)
     {
         if (_vm is null) return;
+        if (_paletteDragging) return;   // 正拎着卡片：别把源卡片重建掉（抓鼠标的控件一旦离开可视树，拖拽会直接断）
 
         var now = DateTime.Now;
         var defaultCountdown = Countdown.DefaultTarget(Countdown.Gaokao, now);
@@ -725,27 +768,582 @@ public partial class IslandPage : UserControl
         }
 
         card.Cursor = Cursors.Hand;
-        var start = new Point();
-        var dragging = false;
-        card.MouseLeftButtonDown += (_, e) =>
+
+        if (GhostLayer is null)
         {
-            start = e.GetPosition(card);
-            dragging = false;
-        };
-        card.MouseMove += (_, e) =>
+            // 兜底（宿主窗口里没有拖影层时）：仍走系统拖放
+            var start = new Point();
+            var dragging = false;
+            card.MouseLeftButtonDown += (_, e) =>
+            {
+                start = e.GetPosition(card);
+                dragging = false;
+            };
+            card.MouseMove += (_, e) =>
+            {
+                if (e.LeftButton != MouseButtonState.Pressed || dragging) return;
+                var p = e.GetPosition(card);
+                if (Math.Abs(p.X - start.X) < 4 && Math.Abs(p.Y - start.Y) < 4) return;
+                dragging = true;
+                DragDrop.DoDragDrop(card, new DataObject(DragFormat, payload), DragDropEffects.Copy);
+            };
+            card.MouseLeftButtonUp += (_, _) =>
+            {
+                if (dragging) return;
+                PickCard(payload);
+            };
+            return card;
+        }
+
+        // 天气不是在列表里加一段，而是由开关控制：不参与拖拽，只保留点击
+        if (payload.StartsWith("weather:", StringComparison.Ordinal))
         {
-            if (e.LeftButton != MouseButtonState.Pressed || dragging) return;
-            var p = e.GetPosition(card);
-            if (Math.Abs(p.X - start.X) < 4 && Math.Abs(p.Y - start.Y) < 4) return;
-            dragging = true;
-            DragDrop.DoDragDrop(card, new DataObject(DragFormat, payload), DragDropEffects.Copy);
-        };
-        card.MouseLeftButtonUp += (_, _) =>
-        {
-            if (dragging) return;
-            PickCard(payload);
-        };
+            card.MouseLeftButtonUp += (_, _) => PickCard(payload);
+            return card;
+        }
+
+        card.MouseLeftButtonDown += (_, e) => OnCardMouseDown(card, payload, preview, e);
+        card.MouseMove += (_, e) => OnCardMouseMove(card, e);
+        card.MouseLeftButtonUp += (_, e) => OnCardMouseUp(card, e);
+        card.LostMouseCapture += (_, _) => OnCardLostCapture(card);
         return card;
+    }
+
+    // ————————————————————— 卡片拖拽（跟手拖影） —————————————————————
+
+    void OnCardMouseDown(Border card, string payload, string preview, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left) return;
+        if (_dragArmed || _dragging) return;
+        if (Window.GetWindow(this) is not { } win || win.Content is not UIElement root) return;
+
+        _dragWindow = win;
+        _dragRoot = root;
+        _dragCard = card;
+        _dragPayload = payload;
+        _dragPreview = preview;
+        _dragArmed = true;
+        _dragStartPoint = e.GetPosition(root);
+        card.CaptureMouse();
+    }
+
+    void OnCardMouseMove(Border card, MouseEventArgs e)
+    {
+        if (_dragCard != card) return;
+
+        if (_dragArmed)
+        {
+            if (e.LeftButton != MouseButtonState.Pressed) { ResetCardPress(); return; }
+            if (_dragRoot is null) return;
+            var p = e.GetPosition(_dragRoot);
+            if (Math.Abs(p.X - _dragStartPoint.X) < 4 && Math.Abs(p.Y - _dragStartPoint.Y) < 4) return;
+            BeginCardDrag(p);
+        }
+        if (_dragging && _dragRoot is not null)
+            UpdateCardDrag(e.GetPosition(_dragRoot));
+    }
+
+    void OnCardMouseUp(Border card, MouseButtonEventArgs e)
+    {
+        if (_dragCard != card) return;
+
+        if (_dragArmed)
+        {
+            // 没拖动 = 点击直接添加（触摸 / 键盘用户的兜底）
+            var payload = _dragPayload;
+            ResetCardPress();
+            PickCard(payload);
+            e.Handled = true;
+        }
+        else if (_dragging && _dragRoot is not null)
+        {
+            CompleteCardDrag(e.GetPosition(_dragRoot));
+            e.Handled = true;
+        }
+    }
+
+    void OnCardLostCapture(Border card)
+    {
+        if (_dragCard != card) return;
+        if (_dragArmed) ResetCardPress();
+        else if (_dragging) CancelCardDrag();   // 捕获被系统收走（窗口失活 / Alt+Tab 等）
+    }
+
+    /// <summary>按下但还没进入拖拽：放掉鼠标捕获，清掉状态。先把 _dragCard 置空再释放捕获，LostMouseCapture 就不会回头再触发。</summary>
+    void ResetCardPress()
+    {
+        var card = _dragCard;
+        _dragArmed = false;
+        _dragCard = null;
+        _dragPayload = "";
+        if (card is not null && card.IsMouseCaptured) card.ReleaseMouseCapture();
+    }
+
+    /// <summary>超过拖拽阈值：把卡片中间那颗小胶囊"拎起来"，变成跟着指针走的拖影。</summary>
+    void BeginCardDrag(Point p)
+    {
+        if (_dragCard is null || _dragRoot is null || _dragWindow is null) return;
+        var layer = GhostLayer;
+        if (layer is null) { ResetCardPress(); return; }
+
+        _dragArmed = false;
+        _dragging = true;
+        _paletteDragging = true;
+        _dragOver = false;
+        _dragAccept = false;
+
+        _dragCardRect = _dragCard.TransformToAncestor(_dragRoot)
+            .TransformBounds(new Rect(0, 0, _dragCard.ActualWidth, _dragCard.ActualHeight));
+
+        _ghost = MakeDragGhost(_dragPreview);
+        _ghostLayer = layer;
+        _ghost.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        _ghostW = _ghost.DesiredSize.Width;
+        _ghostH = _ghost.DesiredSize.Height;
+
+        // 从指针位置出现（小胶囊就在卡片上半部，拾起后直接跟手）
+        _ghostX = _ghostTargetX = p.X - _ghostW / 2;
+        _ghostY = _ghostTargetY = p.Y - _ghostH / 2;
+        _ghostCurScale = 0.9;        // 出现时略小，随后"弹"到放大态
+        _ghostGoalScale = DragLiftScale;
+        _ghostCurAngle = 0;
+        _ghostCurOpacity = 0.96;
+        _ghostGoalOpacity = 0.98;
+        _ghostMove!.X = _ghostX;
+        _ghostMove.Y = _ghostY;
+        _ghostScale!.ScaleX = _ghostScale.ScaleY = _ghostCurScale;
+        _ghostRotate!.Angle = 0;
+        _ghost.Opacity = _ghostCurOpacity;
+        Canvas.SetLeft(_ghost, 0);
+        Canvas.SetTop(_ghost, 0);
+        layer.Children.Add(_ghost);
+
+        _dragCard.Opacity = 0.35;   // 原位留个"坑"，看得出小胶囊是从哪儿拎起来的
+
+        _ghostFrameAt = DateTime.UtcNow;
+        CompositionTarget.Rendering += OnGhostRendering;
+        _dragWindow.PreviewKeyDown += OnDragWindowKeyDown;
+        _dragWindow.Deactivated += OnDragWindowDeactivated;
+        _dragEventsHooked = true;
+        Mouse.OverrideCursor = Cursors.SizeAll;
+    }
+
+    /// <summary>
+    /// 拖影外观：就是卡片中间那颗渲染出来的小胶囊（#1C1C1E 圆角胶囊 + 预览文字），
+    /// 拎起来后加一点阴影浮在指针上 —— 拖到岛上时直接和岛长得一样，能"融"进去。
+    /// </summary>
+    Border MakeDragGhost(string preview)
+    {
+        var ghost = new Border
+        {
+            Height = 30,
+            CornerRadius = new CornerRadius(15),
+            Background = new SolidColorBrush(Color.FromRgb(0x1c, 0x1c, 0x1e)),
+            Padding = new Thickness(10, 0, 10, 0),
+            Child = new TextBlock
+            {
+                Text = preview,
+                Foreground = Brushes.White,
+                FontSize = 11,
+                VerticalAlignment = VerticalAlignment.Center,
+                MaxWidth = 160,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            },
+            RenderTransformOrigin = new Point(0.5, 0.5),
+            Effect = new DropShadowEffect
+            {
+                BlurRadius = 18,
+                ShadowDepth = 4,
+                Direction = 270,
+                Opacity = 0.42,
+                Color = Colors.Black,
+            },
+        };
+
+        _ghostMove = new TranslateTransform();
+        _ghostScale = new ScaleTransform(1, 1);
+        _ghostRotate = new RotateTransform(0);
+        var group = new TransformGroup();
+        group.Children.Add(_ghostMove);
+        group.Children.Add(_ghostScale);
+        group.Children.Add(_ghostRotate);
+        ghost.RenderTransform = group;
+        return ghost;
+    }
+
+    /// <summary>
+    /// 拖影每帧平滑追上指针（并随横向速度轻微倾斜）。
+    /// 悬停在岛上时目标点改为"融合占位段"的中心：小胶囊飞进岛尾、缩小并淡出，占位段同时长出来。
+    /// </summary>
+    void OnGhostRendering(object? sender, EventArgs e)
+    {
+        if (!_dragging || _ghost is null || _ghostMove is null || _ghostScale is null || _ghostRotate is null) return;
+
+        var now = DateTime.UtcNow;
+        var dt = Math.Clamp((now - _ghostFrameAt).TotalSeconds, 1 / 240.0, 0.05);
+        _ghostFrameAt = now;
+
+        if (_dragAccept && _dragRoot is not null)
+        {
+            var slot = MergeSlotPoint(_dragRoot);
+            _ghostTargetX = slot.X - _ghostW / 2;
+            _ghostTargetY = slot.Y - _ghostH / 2;
+        }
+
+        var k = 1 - Math.Exp(-dt * 26);
+        var prevX = _ghostX;
+        _ghostX += (_ghostTargetX - _ghostX) * k;
+        _ghostY += (_ghostTargetY - _ghostY) * k;
+        var vx = (_ghostX - prevX) / dt;   // DIP/s
+
+        var ks = 1 - Math.Exp(-dt * 18);
+        _ghostCurScale += (_ghostGoalScale - _ghostCurScale) * ks;
+        var goalAngle = _dragAccept ? 0 : Math.Clamp(vx * 0.010, -5, 5);
+        _ghostCurAngle += (goalAngle - _ghostCurAngle) * ks;
+        _ghostCurOpacity += (_ghostGoalOpacity - _ghostCurOpacity) * (1 - Math.Exp(-dt * 22));
+
+        _ghostMove.X = _ghostX;
+        _ghostMove.Y = _ghostY;
+        _ghostScale.ScaleX = _ghostScale.ScaleY = _ghostCurScale;
+        _ghostRotate.Angle = _ghostCurAngle;
+        _ghost.Opacity = _ghostCurOpacity;
+    }
+
+    /// <summary>拖影移动中：判断是否在岛上、能不能放；可放时让岛里直接长出占位段并高亮。</summary>
+    void UpdateCardDrag(Point p)
+    {
+        if (!_dragging || _dragRoot is null) return;
+
+        var over = CapsuleHitRect(_dragRoot).Contains(p);
+        var accept = over && CanAccept(_dragPayload);
+
+        if (over != _dragOver || accept != _dragAccept)
+        {
+            _dragOver = over;
+            _dragAccept = accept;
+
+            if (accept)
+            {
+                // 融合：占位段先长进岛里，小胶囊飞过去淡入其中
+                PreviewCapsule.BorderBrush = DropHighlightBrush;
+                DragHint.Text = "松开即融入灵动岛";
+                PulseCapsule(1.045);
+                SetMergePreview(true);
+                _ghostGoalScale = DragDockScale;
+                _ghostGoalOpacity = 0;
+                Mouse.OverrideCursor = Cursors.Hand;
+            }
+            else
+            {
+                // 离开岛（或不能放）：撤掉占位段，小胶囊重新露出来跟手
+                PreviewCapsule.BorderBrush = Brushes.Transparent;
+                PulseCapsule(1.0);
+                SetMergePreview(false);
+                _ghostGoalScale = DragLiftScale;
+                _ghostGoalOpacity = 0.98;
+                if (over)
+                {
+                    DragHint.Text = _widgets.Count >= IslandWidgetStore.MaxCount
+                        ? "小部件数量已达上限，无法再添加"
+                        : "这个小部件已经在岛上了";
+                    Mouse.OverrideCursor = Cursors.No;
+                }
+                else
+                {
+                    DragHint.Text = "拖到上方岛上松开即可添加";
+                    Mouse.OverrideCursor = Cursors.SizeAll;
+                }
+            }
+        }
+
+        if (!accept)
+        {
+            // 跟手：小胶囊居中贴在指针上
+            _ghostTargetX = p.X - _ghostW / 2;
+            _ghostTargetY = p.Y - _ghostH / 2;
+        }
+        // accept 时目标点在 OnGhostRendering 里按占位段的实时位置算（布局一更新就能跟上）
+    }
+
+    /// <summary>松手：在岛上且可放 → 占位段就地变成真小部件；否则撤掉占位、小胶囊飞回原位。</summary>
+    void CompleteCardDrag(Point p)
+    {
+        if (!_dragging) return;
+        UpdateCardDrag(p);
+
+        var accepted = _dragOver && _dragAccept;
+        var payload = _dragPayload;
+        var ghost = _ghost;
+        var layer = _ghostLayer;
+        var move = _ghostMove;
+        var scale = _ghostScale;
+        var rotate = _ghostRotate;
+        var card = _dragCard;
+
+        // 融合成功时保留占位段，等 PickCard 重建预览时原地换成真小部件（不闪）
+        FinishDragState(card, keepMerge: accepted);
+
+        if (accepted)
+        {
+            // 拖影此时已淡入占位段：直接摘掉即可，无需退场动画
+            if (ghost is not null && layer is not null) layer.Children.Remove(ghost);
+            PickCard(payload);
+            // 「自定义文本」等不会立刻落盘的：收掉占位段并刷新预览
+            if (_mergeSegment is not null)
+            {
+                SetMergePreview(false);
+                RefreshPreview(true);
+            }
+            return;
+        }
+
+        if (ghost is not null && layer is not null && move is not null && scale is not null && rotate is not null)
+        {
+            // 取消：露回拖影并飞回原卡片的位置
+            RestoreGhostForFlight(ghost);
+            AnimateGhost(layer, ghost, move, scale, rotate,
+                _dragCardRect.Left, _dragCardRect.Top, 1.0, 170, EasingMode.EaseOut,
+                onDone: null);
+        }
+        RefreshPalette(true);
+    }
+
+    /// <summary>Esc / 窗口失活 / 鼠标捕获被系统收走：取消拖拽，撤占位、拖影飞回原位。</summary>
+    void CancelCardDrag()
+    {
+        if (!_dragging)
+        {
+            if (_dragArmed) ResetCardPress();
+            return;
+        }
+
+        var ghost = _ghost;
+        var layer = _ghostLayer;
+        var move = _ghostMove;
+        var scale = _ghostScale;
+        var rotate = _ghostRotate;
+        var card = _dragCard;
+
+        FinishDragState(card, keepMerge: false);
+
+        if (ghost is not null && layer is not null && move is not null && scale is not null && rotate is not null)
+        {
+            RestoreGhostForFlight(ghost);
+            AnimateGhost(layer, ghost, move, scale, rotate,
+                _dragCardRect.Left, _dragCardRect.Top, 1.0, 150, EasingMode.EaseOut,
+                onDone: null);
+        }
+        RefreshPalette(true);
+    }
+
+    /// <summary>取消时如果拖影已经淡进占位段，重新把它显出来再飞回去。</summary>
+    static void RestoreGhostForFlight(Border ghost)
+    {
+        ghost.BeginAnimation(OpacityProperty, null);
+        ghost.Opacity = 0.98;
+    }
+
+    /// <summary>清掉拖拽状态机与输入挂接（不动拖影的退场动画）。</summary>
+    void FinishDragState(Border? card, bool keepMerge)
+    {
+        DetachDragInput();
+
+        _dragging = false;
+        _dragArmed = false;
+        _dragOver = false;
+        _dragAccept = false;
+        _dragCard = null;
+        _dragPayload = "";
+        _paletteDragging = false;
+        _ghost = null;
+        _ghostMove = null;
+        _ghostScale = null;
+        _ghostRotate = null;
+
+        Mouse.OverrideCursor = null;
+        if (card is not null)
+        {
+            card.Opacity = 1;
+            if (card.IsMouseCaptured) card.ReleaseMouseCapture();
+        }
+        if (!keepMerge) SetMergePreview(false);
+        ResetDragVisuals();
+    }
+
+    void DetachDragInput()
+    {
+        CompositionTarget.Rendering -= OnGhostRendering;
+        if (_dragEventsHooked && _dragWindow is not null)
+        {
+            _dragWindow.PreviewKeyDown -= OnDragWindowKeyDown;
+            _dragWindow.Deactivated -= OnDragWindowDeactivated;
+        }
+        _dragEventsHooked = false;
+    }
+
+    void OnDragWindowKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape) return;
+        e.Handled = true;
+        CancelCardDrag();
+    }
+
+    void OnDragWindowDeactivated(object? sender, EventArgs e) => CancelCardDrag();
+
+    /// <summary>拖影退场动画：位置 → 缩放 → 淡出，结束后从拖影层摘掉并回调。</summary>
+    void AnimateGhost(Canvas layer, Border ghost, TranslateTransform move, ScaleTransform scale, RotateTransform rotate,
+                      double toX, double toY, double toScale, int ms, EasingMode ease, Action? onDone)
+    {
+        var dur = TimeSpan.FromMilliseconds(ms);
+        var es = new CubicEase { EasingMode = ease };
+
+        var fade = new DoubleAnimation(0, dur) { EasingFunction = es };
+        fade.Completed += (_, _) =>
+        {
+            layer.Children.Remove(ghost);
+            if (IsLoaded) onDone?.Invoke();
+        };
+
+        move.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(toX, dur) { EasingFunction = es });
+        move.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(toY, dur) { EasingFunction = es });
+        scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(toScale, dur) { EasingFunction = es });
+        scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(toScale, dur) { EasingFunction = es });
+        rotate.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, dur) { EasingFunction = es });
+        ghost.BeginAnimation(OpacityProperty, fade);
+    }
+
+    /// <summary>预览胶囊的落点判定区（胶囊本身 + 一圈宽容边）。</summary>
+    Rect CapsuleHitRect(UIElement root)
+    {
+        var r = PreviewCapsule.TransformToAncestor(root)
+            .TransformBounds(new Rect(0, 0, PreviewCapsule.ActualWidth, PreviewCapsule.ActualHeight));
+        r.Inflate(24, 26);
+        return r;
+    }
+
+    /// <summary>新小部件的插入位：预览串尾部、胶囊右侧留白处（中心点，窗口根坐标）。</summary>
+    Point InsertSlotPoint(UIElement root)
+    {
+        var local = new Point(
+            Math.Max(14, PreviewCapsule.ActualWidth - 16 - 18),
+            PreviewCapsule.ActualHeight / 2);
+        return PreviewCapsule.TransformToAncestor(root).Transform(local);
+    }
+
+    /// <summary>融合落点：占位段已经在岛里时取它的中心，否则退回胶囊尾部的插入位。</summary>
+    Point MergeSlotPoint(UIElement root)
+    {
+        if (_mergeSegment is not null && _mergeSegment.ActualWidth > 0)
+            return _mergeSegment.TransformToAncestor(root)
+                .Transform(new Point(_mergeSegment.ActualWidth / 2, _mergeSegment.ActualHeight / 2));
+        return InsertSlotPoint(root);
+    }
+
+    /// <summary>
+    /// 悬停可放时在岛预览尾部插入一个"融合占位段"：分隔虚线 + 小部件文案，
+    /// 与真正添加后的样子一致 —— 岛随之变长，小胶囊淡入其中，看起来就是和岛融在一起。
+    /// </summary>
+    void SetMergePreview(bool on)
+    {
+        if (on)
+        {
+            if (_mergeSegment is not null) return;
+            _mergeSegment = MakeMergeSegment(_dragPreview);
+            PreviewStrip.Children.Add(_mergeSegment);
+
+            var dur = TimeSpan.FromMilliseconds(160);
+            var es = new CubicEase { EasingMode = EasingMode.EaseOut };
+            _mergeSegment.BeginAnimation(OpacityProperty, new DoubleAnimation(1, dur) { EasingFunction = es });
+            if (_mergeSegment.RenderTransform is ScaleTransform st)
+            {
+                st.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1, dur) { EasingFunction = es });
+                st.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1, dur) { EasingFunction = es });
+            }
+        }
+        else if (_mergeSegment is not null)
+        {
+            if (ReferenceEquals(_mergeSegment.Parent, PreviewStrip))
+                PreviewStrip.Children.Remove(_mergeSegment);
+            _mergeSegment = null;
+        }
+    }
+
+    Border MakeMergeSegment(string text)
+    {
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        panel.Children.Add(new System.Windows.Shapes.Rectangle
+        {
+            Width = 1,
+            Height = 16,
+            Stroke = SegmentDividerBrush,
+            StrokeDashArray = new DoubleCollection { 2, 2 },
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(7, 0, 7, 0),
+        });
+        panel.Children.Add(SegmentContent(text, WidgetPreviewFont).Element);
+
+        return new Border
+        {
+            Background = Brushes.Transparent,
+            CornerRadius = new CornerRadius(9),
+            Child = panel,
+            VerticalAlignment = VerticalAlignment.Center,
+            Opacity = 0,
+            IsHitTestVisible = false,
+            RenderTransformOrigin = new Point(0.5, 0.5),
+            RenderTransform = new ScaleTransform(0.72, 0.72),
+        };
+    }
+
+    /// <summary>胶囊高亮时的轻微缩放脉冲（0.5 中心，避免布局跳动）。</summary>
+    void PulseCapsule(double scale)
+    {
+        var dur = TimeSpan.FromMilliseconds(140);
+        var es = new QuadraticEase { EasingMode = EasingMode.EaseOut };
+        PreviewCapsuleScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(scale, dur) { EasingFunction = es });
+        PreviewCapsuleScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(scale, dur) { EasingFunction = es });
+    }
+
+    /// <summary>页面卸载等场景：立刻撤掉拖影与输入挂接，不留残影。</summary>
+    void AbortDragSilently()
+    {
+        DetachDragInput();
+
+        if (_ghost is not null && _ghostLayer is not null)
+            _ghostLayer.Children.Remove(_ghost);
+        if (_mergeSegment is not null)
+        {
+            if (ReferenceEquals(_mergeSegment.Parent, PreviewStrip))
+                PreviewStrip.Children.Remove(_mergeSegment);
+            _mergeSegment = null;
+        }
+
+        var card = _dragCard;
+        _dragging = false;
+        _dragArmed = false;
+        _dragOver = false;
+        _dragAccept = false;
+        _dragCard = null;
+        _dragPayload = "";
+        _paletteDragging = false;
+        _ghost = null;
+        _ghostLayer = null;
+        _ghostMove = null;
+        _ghostScale = null;
+        _ghostRotate = null;
+        Mouse.OverrideCursor = null;
+
+        if (card is not null)
+        {
+            card.Opacity = 1;
+            if (card.IsMouseCaptured) card.ReleaseMouseCapture();
+        }
+        if (PreviewCapsule is not null)
+        {
+            PreviewCapsule.BorderBrush = Brushes.Transparent;
+            PreviewCapsuleScale.ScaleX = PreviewCapsuleScale.ScaleY = 1;
+            DragHint.Text = DefaultDragHint;
+        }
     }
 
     void PickCard(string payload)
@@ -863,7 +1461,8 @@ public partial class IslandPage : UserControl
     void ResetDragVisuals()
     {
         PreviewCapsule.BorderBrush = Brushes.Transparent;
-        DragHint.Text = "把下方卡片拖到岛上添加；把岛上的分段向下拖出岛外即可移除";
+        DragHint.Text = DefaultDragHint;
+        PulseCapsule(1.0);
     }
 
     // ————————————————————— 超长提醒 —————————————————————

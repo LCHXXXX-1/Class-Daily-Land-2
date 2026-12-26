@@ -35,7 +35,7 @@
         <fl:SettingGroup Title="实时日志" Icon="{StaticResource Icon.Book}" CardPadding="10">
             <ListBox x:Name="LogList" Height="440"
                      FontFamily="{DynamicResource FontFamilyMono}"
-                     FontSize="12"
+                     FontSize="{DynamicResource FontSizeCaption}"
                      Background="Transparent" BorderThickness="0"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                      ScrollViewer.VerticalScrollBarVisibility="Auto"

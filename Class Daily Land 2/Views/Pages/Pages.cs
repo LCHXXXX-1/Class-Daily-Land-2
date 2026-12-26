@@ -1389,8 +1389,8 @@ public partial class PluginsPage : UserControl, ISettingsPageTabs
     }
 
     /// <summary>
-    /// 切换插件市场的更新源：写进设置并立刻重拉一次索引。
-    /// 缓存里记着上次用的是哪个源，换源后不重拉的话页面会继续显示旧源的数据。
+    /// 切换插件市场的更新源：写进设置 → 立刻清空当前列表与缓存 → 立刻按新源重拉一次索引。
+    /// 不先清空的话列表会继续显示旧源的数据，拉取失败时甚至还会把旧源的缓存当成结果展示。
     /// </summary>
     void OnMarketSourceChanged(string value)
     {
@@ -1399,13 +1399,16 @@ public partial class PluginsPage : UserControl, ISettingsPageTabs
         if (string.Equals(vm.MarketSource, value, StringComparison.OrdinalIgnoreCase)) return;
 
         vm.MarketSource = value;
+        _market?.ClearForSourceSwitch();   // 清空视图 + 删缓存 + 作废还在飞的旧源请求
+        RenderMarket();                    // 同步把列表刷成空，不等 Dispatcher 回调
 
         var label = value switch
         {
-            "github" => "仅直连（raw.githubusercontent）",
-            _ => "自动（raw 优先，失败换 github.com/raw）",
+            "gitee" => "Gitee（仅 Gitee）",
+            "github" => "GitHub（仅 GitHub，备用源）",
+            _ => "自动（Gitee 优先，失败换 GitHub）",
         };
-        DialogLauncher.Toast(this, InfoBarSeverity.Information, "已切换更新源", label);
+        DialogLauncher.Toast(this, InfoBarSeverity.Information, "已切换更新源，正在刷新列表", label);
 
         _ = RefreshMarketAsync(force: true);
     }
@@ -1440,7 +1443,9 @@ public partial class PluginsPage : UserControl, ISettingsPageTabs
         MarketHost.Children.Clear();
         foreach (var view in views) MarketHost.Children.Add(BuildMarketRow(view));
         MarketEmpty.Visibility = views.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        MarketEmpty.Text = market.Views.Count == 0 ? "市场里还没有插件" : "没有匹配的插件";
+        MarketEmpty.Text = market.Views.Count == 0
+            ? (status.Stage == MarketStage.Loading ? "正在获取插件市场…" : "市场里还没有插件")
+            : "没有匹配的插件";
 
         MarketSummary.Text = market.Views.Count == 0
             ? (status.FetchedAt is null ? "" : "数据：" + status.FreshnessText)

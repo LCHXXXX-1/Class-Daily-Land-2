@@ -186,7 +186,7 @@ public sealed record SettingField(
 /// 已安装列表里给这个插件亮出「设置」按钮，点开按 <see cref="Fields"/> 逐项渲染。
 ///
 /// <para>声明式而不是"插件自己画界面"：插件跑在独立 ALC 里、不许碰 WPF 视觉树，
-/// 宿主保证深色/浅色主题、触屏放大、键盘操作全都一致。</para>
+/// 宿主保证深色/浅色主题、键盘操作全都一致。</para>
 /// </summary>
 /// <param name="Title">设置页标题（通常是插件名）。</param>
 /// <param name="Fields">设置项，按顺序渲染。</param>

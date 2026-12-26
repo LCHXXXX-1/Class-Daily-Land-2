@@ -39,15 +39,14 @@ public sealed class AppSettings
         new("homework_scroll_interval_ms", ValueKind.Int, 1200, 100, 20000), // 滚动间隔
         new("homework_scroll_step", ValueKind.Int, 24, 1, 400),      // 滚动步长(px)
         new("homework_scroll_pause_ms", ValueKind.Int, 2500, 0, 30000),      // 到底暂停
-        new("check_update_on_startup", ValueKind.Bool, false),
+        new("check_update_on_startup", ValueKind.Bool, true),
         new("start_with_windows", ValueKind.Bool, false),             // 开机自启（HKCU Run 键）
 
         // —— 更新（关于页）——
-        new("update_channel", ValueKind.Str, "stable"),               // stable / beta
-        new("update_source", ValueKind.Str, "github"),                  // github / auto（两个地址都在 GitHub 上）
+        new("update_channel", ValueKind.Str, "stable"),               // stable（正式版）/ beta（测试版）
 
         // —— 插件市场（插件页）——
-        new("market_source", ValueKind.Str, "github"),                  // github / auto（两个地址都在 GitHub 上）
+        new("market_source", ValueKind.Str, "auto"),                  // auto（Gitee 优先，失败换 GitHub）/ gitee（仅 Gitee）/ github（仅 GitHub）
 
         // —— 日志与诊断 ——
         new("log_max_lines", ValueKind.Int, 2000, 500, 3000),         // 内存里保留的日志行数（500~3000）
@@ -169,8 +168,8 @@ public sealed class AppSettings
         },
         [PageSchedule] = new[] { "schedule_advance_minutes", "schedule_time_offset_seconds", "weekend_custom_schedule" },
         [PageHomework] = new[] { "homework_show_date", "homework_history_days", "homework_notify_enabled" },
-        // 关于页：更新通道、更新源、被跳过的版本、上次检查时间、已装资源包版本、开发者选项
-        [PageAbout] = new[] { "update_channel", "update_source", "update_skipped_version", "last_update_check", "resources_version", "developer_mode", "gpu_dx12" },
+        // 关于页：更新通道（正式版/测试版）、被跳过的版本、上次检查时间、已装资源包版本、开发者选项
+        [PageAbout] = new[] { "update_channel", "update_skipped_version", "last_update_check", "resources_version", "developer_mode", "gpu_dx12" },
         // 日志页：内存里保留多少行
         ["logs"] = new[] { "log_max_lines" },
         [PagePlugins] = new[] { "market_source" },

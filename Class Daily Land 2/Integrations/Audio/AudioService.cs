@@ -168,6 +168,12 @@ public sealed class AudioService : IDisposable
         }
     }
 
+    /// <summary>
+    /// 媒体状态/文案/封面有实质变化时触发（在线程池线程）。
+    /// 宿主收到后立刻推一次界面，不必等下一秒 tick —— 点暂停/切歌/封面晚到都能马上看到变化。
+    /// </summary>
+    public event Action? Changed;
+
     public void TogglePlayPause()
     {
         if (_testMode)
@@ -180,9 +186,30 @@ public sealed class AudioService : IDisposable
                 _last = _current;
                 _lastPlayingUtc = DateTime.UtcNow;
             }
+            RaiseChanged();
             return;
         }
         _bridge.TogglePlayPause();
+    }
+
+    /// <summary>上一首。</summary>
+    public void SkipPrevious()
+    {
+        if (_testMode) return;      // 测试媒体没有播放列表可切
+        _bridge.SkipPrevious();
+    }
+
+    /// <summary>下一首。</summary>
+    public void SkipNext()
+    {
+        if (_testMode) return;
+        _bridge.SkipNext();
+    }
+
+    void RaiseChanged()
+    {
+        try { Changed?.Invoke(); }
+        catch { /* 宿主刷新失败不能影响采样线程 */ }
     }
 
     // ————————————————————— 测试注入 —————————————————————
@@ -218,11 +245,18 @@ public sealed class AudioService : IDisposable
     ImageSource? ArtworkFor(MediaInfo info)
     {
         if (info.Revision == _loadedRev) return _artwork;
-        _loadedRev = info.Revision;
-        _artwork = null;
+
+        // 这一版桥明确没有封面（刚换歌还没拿到 / 这首歌本身没图）：
+        // 记下版本号，等桥拿到新封面换了序号再来。
+        if (string.IsNullOrEmpty(info.ArtPath))
+        {
+            _loadedRev = info.Revision;
+            _artwork = null;
+            return null;
+        }
 
         var path = _bridge.ArtPath;
-        if (!File.Exists(path)) return null;
+        if (!File.Exists(path)) return null;   // 文件还没落盘：不记版本号，下一拍再试
 
         try
         {
@@ -235,10 +269,13 @@ public sealed class AudioService : IDisposable
             bmp.EndInit();
             bmp.Freeze();
             _artwork = bmp;
+            _loadedRev = info.Revision;
         }
         catch (Exception ex)
         {
             _log.Warn("读取封面失败：" + ex.Message);
+            _loadedRev = info.Revision;
+            _artwork = null;
         }
         return _artwork;
     }
@@ -252,14 +289,18 @@ public sealed class AudioService : IDisposable
         _current = info.HasContent ? info : null;
 
         // 只在"曲目/状态真的变了"时写日志（采样每 400ms 一次，全记会刷屏）
+        // 封面版本变了也算一次变化：宿主要立刻把新封面换上，而不是等下一秒 tick。
         var changed = (previous?.Title != _current?.Title) ||
                       (previous?.Artist != _current?.Artist) ||
-                      (previous?.Playing != _current?.Playing);
+                      (previous?.Playing != _current?.Playing) ||
+                      (previous?.Revision != _current?.Revision) ||
+                      (previous?.ArtPath != _current?.ArtPath);
         if (!changed) return;
         if (_current is { HasContent: true } cur)
             _log.Trace($"[媒体] 采样变化：{cur.Title} / {cur.Artist}（{(cur.Playing ? "播放中" : "已暂停")}，revision {cur.Revision}）");
         else
             _log.Trace("[媒体] 采样变化：当前无媒体内容，片段将在保留时长后收起");
+        RaiseChanged();
     }
 
     public void Dispose() => _bridge.Dispose();

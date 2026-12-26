@@ -8,40 +8,44 @@
 /// </summary>
 public static class VersionInfo
 {
-    public const string Version = "1.9.10";
+    public const string Version = "1.9.11";
 
-    /// <summary>主更新源（version.json）：GitHub 的 update 分支，原链接直连。</summary>
-    public const string VersionUrl =
+    /// <summary>正式版更新源（version.json）：唯一地址，没有备用源。</summary>
+    public const string StableVersionUrl =
+        "https://update.class-daily-land.de5.net/version.json";
+
+    /// <summary>测试版更新源 1 号（Gitee raw，优先）。</summary>
+    public const string BetaVersionUrlGitee =
+        "https://gitee.com/lchxxxx/class-daily-land-2/raw/update/version.json";
+
+    /// <summary>测试版更新源 2 号（GitHub raw，Gitee 失败时才用）。</summary>
+    public const string BetaVersionUrlGitHub =
         "https://raw.githubusercontent.com/LCHXXXX-1/Class-Daily-Land-2/update/version.json";
-
-    /// <summary>备用更新源：走 github.com 的 /raw/ 路径（同一个仓库，换条路试试）。</summary>
-    public const string VersionUrlFallback =
-        "https://github.com/LCHXXXX-1/Class-Daily-Land-2/raw/update/version.json";
 
     // ———————————————————— 插件市场 ————————————————————
     //
-    // 索引与安装包都放在 GitHub 的 plugins 分支上，不依赖任何服务器：
-    //   · 主源 raw.githubusercontent（原链接直连），备源 github.com/raw（同仓库的另一条路）；
+    // 索引与安装包都放在仓库的 plugins 分支上，不依赖任何服务器：
+    //   · 主源 Gitee raw（国内快），备源 GitHub raw（Gitee 拉不到时才用）；
     //   · 索引里的 path 是相对路径，主备源共用同一条记录 —— 换域名不用改索引。
     //
-    // ★ github.com/.../raw/ 会 302 到 raw.githubusercontent.com，
+    // ★ Gitee 的 /raw/ 与 GitHub 的 raw 都会 302 到各自的 CDN，
     //   HttpClient 必须 AllowAutoRedirect（MarketClient 里已开）。
 
-    /// <summary>插件市场索引（主源）。</summary>
+    /// <summary>插件市场索引（主源：Gitee raw）。</summary>
     public const string MarketIndexUrl =
-        "https://raw.githubusercontent.com/LCHXXXX-1/Class-Daily-Land-2/plugins/index.json";
+        "https://gitee.com/lchxxxx/class-daily-land-2/raw/plugins/index.json";
 
-    /// <summary>插件市场索引（备用源）。</summary>
+    /// <summary>插件市场索引（备用源：GitHub raw）。</summary>
     public const string MarketIndexUrlFallback =
-        "https://github.com/LCHXXXX-1/Class-Daily-Land-2/raw/plugins/index.json";
+        "https://raw.githubusercontent.com/LCHXXXX-1/Class-Daily-Land-2/plugins/index.json";
 
     /// <summary>安装包相对路径的拼接根（与主源对应）。</summary>
     public const string MarketRawRoot =
-        "https://raw.githubusercontent.com/LCHXXXX-1/Class-Daily-Land-2/plugins/";
+        "https://gitee.com/lchxxxx/class-daily-land-2/raw/plugins/";
 
     /// <summary>安装包相对路径的拼接根（与备用源对应）。</summary>
     public const string MarketRawRootFallback =
-        "https://github.com/LCHXXXX-1/Class-Daily-Land-2/raw/plugins/";
+        "https://raw.githubusercontent.com/LCHXXXX-1/Class-Daily-Land-2/plugins/";
 
     /// <summary>主程序 exe 文件名。</summary>
     public const string ExeName = "Class Daily Land 2.exe";

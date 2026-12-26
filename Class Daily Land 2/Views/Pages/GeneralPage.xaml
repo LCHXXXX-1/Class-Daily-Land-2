@@ -16,7 +16,7 @@
                             TickFrequency="1" IsSnapToTickEnabled="True"
                             Value="{Binding MainWidthPercent, Mode=TwoWay}" AutomationProperties.Name="窗口宽度" />
                     <TextBlock Text="{Binding MainWidthPercent, StringFormat={}{0}%}" MinWidth="56" TextAlignment="Right"
-                               VerticalAlignment="Center" Margin="14,0,0,0" FontSize="18" FontWeight="SemiBold"
+                               VerticalAlignment="Center" Margin="14,0,0,0" FontSize="{DynamicResource FontSizeBodyLarge}" FontWeight="SemiBold"
                                Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
                 </StackPanel>
             </t:TouchRow>
@@ -26,7 +26,7 @@
                             TickFrequency="1" IsSnapToTickEnabled="True"
                             Value="{Binding MainOpacityPercent, Mode=TwoWay}" AutomationProperties.Name="窗口不透明度" />
                     <TextBlock Text="{Binding MainOpacityPercent, StringFormat={}{0}%}" MinWidth="56" TextAlignment="Right"
-                               VerticalAlignment="Center" Margin="14,0,0,0" FontSize="18" FontWeight="SemiBold"
+                               VerticalAlignment="Center" Margin="14,0,0,0" FontSize="{DynamicResource FontSizeBodyLarge}" FontWeight="SemiBold"
                                Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
                 </StackPanel>
             </t:TouchRow>

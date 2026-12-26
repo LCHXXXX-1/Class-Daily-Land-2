@@ -103,7 +103,7 @@
         </fl:SettingGroup>
 
         <fl:SettingGroup Title="演练：气象" Icon="{StaticResource Icon.Info}" TileColor="#FF0F6CBD"
-                         Note="注入一条模拟预警，走与真实预警相同的链路：灵动岛被预警接管，天气移至作业窗口并附带预警内容。上课期间，低于橙色等级的预警将静默处理（既定规则）">
+                         Note="注入一条模拟预警，走与真实预警相同的链路：作业窗口标题行的天气胶囊旁会出现带等级颜色的预警标签（天气位置选“作业窗口”时连同温度一起显示）。上课期间，低于橙色等级的预警将静默处理（既定规则）">
             <fl:SettingRow Title="类型 / 等级">
                 <StackPanel Orientation="Horizontal">
                     <ComboBox x:Name="DrillSignalBox" Width="130">

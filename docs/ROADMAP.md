@@ -94,7 +94,7 @@
   与宿主成员 `RegisterSettings` / `SettingChanged`（48 → 50 个成员），`HostApiVersion` 1 → 2
   （纯新增，apiVersion=1 的老插件照旧加载）
 - 声明式：插件只描述设置项，宿主按 Kind 渲染 TextBox / NumberBox / FluentToggle / ComboBox，
-  插件不碰任何 WPF 类型；主题、触屏放大、键盘操作与设置中心其余页面一致
+  插件不碰任何 WPF 类型；主题、键盘操作与设置中心其余页面一致
 - 值存在插件自己的 `data/state.json`；保存时逐项写盘并触发 `SettingChanged`，插件立即生效
 - 「已安装」列表：声明过设置页的插件才出现「设置」按钮，并把插件算的一句话（如
   「2029 届 · 还有 949 天」）显示在元信息行
